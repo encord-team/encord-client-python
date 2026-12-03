@@ -1,8 +1,21 @@
 """Native workflow graphs, tasks and actions."""
 
+from encord.orm.label_reviews_v3 import LabelReviewDecision
 from encord.orm.tasks_v3 import TargetType, TaskSort, TaskStatus
 from encord.orm.workflow_v3 import PathwayVerdict, StageType
 from encord.workflow_v3.exceptions import StaleTaskError
+from encord.workflow_v3.label_reviews import (
+    ApproveLabelReview,
+    FrameRanges,
+    LabelReview,
+    LabelReviewAction,
+    LabelReviewsResult,
+    MarkLabelReviewMissing,
+    RejectionLocation,
+    RejectLabelReview,
+    ResetLabelReviewToPending,
+    WholeInstance,
+)
 from encord.workflow_v3.pathways import Pathway
 from encord.workflow_v3.stages import (
     AnnotationStage,
@@ -29,6 +42,7 @@ from encord.workflow_v3.tasks import (
     ExternalTask,
     ManualTask,
     ReviewTask,
+    SkipTask,
     Target,
     Task,
     UnknownTarget,
@@ -38,6 +52,7 @@ from encord.workflow_v3.workflow import Workflow
 __all__ = [
     "AnnotationStage",
     "AnnotationTask",
+    "ApproveLabelReview",
     "ArchiveStage",
     "Assignment",
     "CollaboratorRouterStage",
@@ -49,13 +64,23 @@ __all__ = [
     "DatasetTarget",
     "ExternalStage",
     "ExternalTask",
+    "FrameRanges",
+    "LabelReview",
+    "LabelReviewAction",
+    "LabelReviewDecision",
+    "LabelReviewsResult",
     "ManualTask",
+    "MarkLabelReviewMissing",
     "Pathway",
     "PathwayVerdict",
     "PercentageRouterStage",
+    "RejectLabelReview",
+    "RejectionLocation",
+    "ResetLabelReviewToPending",
     "ReviewStage",
     "ReviewTask",
     "SkipStage",
+    "SkipTask",
     "Stage",
     "StageType",
     "StaleTaskError",
@@ -67,6 +92,7 @@ __all__ = [
     "TaskStatus",
     "UnknownStage",
     "UnknownTarget",
+    "WholeInstance",
     "Workflow",
     "WorkflowStage",
 ]

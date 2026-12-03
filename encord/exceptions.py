@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, List, Optional
 from uuid import UUID
 
 if TYPE_CHECKING:
+    from encord.beta.curation_query import QueryItemsJob
     from encord.orm.storage import ClientMetadataPatchResult
     from encord.storage import ClientMetadataPatchJobs
 
@@ -374,3 +375,21 @@ class ClientMetadataPatchPartiallyStartedError(EncordException):
         super().__init__(message)
         self.started = started
         self.not_started_item_uuids = not_started_item_uuids
+
+
+class QueryItemsJobFailedError(EncordException):
+    """A job that acts on the files a query matches failed.
+
+    Raised only by the methods that wait for the job to end, such as :meth:`encord.dataset.Dataset.link_query_items`.
+    ``job`` is the job as it ended: its ``applied`` files were processed before it failed, and its ``error`` says why.
+    """
+
+    def __init__(self, job: "QueryItemsJob", context: Optional[ExceptionContext] = None) -> None:
+        message = (
+            f"Job {job.job_id} failed after processing {job.processed} files. "
+            f"{job.applied} were applied and {job.failed} failed."
+        )
+        if job.error:
+            message += f" {job.error.message} ({job.error.code})"
+        super().__init__(message, context)
+        self.job = job

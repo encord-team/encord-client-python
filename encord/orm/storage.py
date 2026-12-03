@@ -277,7 +277,8 @@ class StorageItem(BaseDTO):
     item_type: StorageItemType
     name: str
     description: str = ""
-    client_metadata: str
+    # None when a request left the metadata out, as `EncordUserClient.query_storage_items` does by default.
+    client_metadata: Optional[str]
     owner: str
     created_at: datetime
     last_edited_at: datetime
@@ -1228,6 +1229,26 @@ class ListItemsParams(BaseDTO):
     sign_urls: bool
     include_client_metadata: Optional[bool] = None
     client_metadata_as_signed_url: Optional[bool] = None
+
+
+class _QueryStorageItemsParams(BaseDTO):
+    """Query string of the public API's item search."""
+
+    page_token: Optional[str] = None
+    page_size: Optional[int] = None
+    include: Optional[str] = None
+    """The item fields to fill in, comma-separated: `clientMetadata` and `signedUrl`."""
+
+
+class _CurationQueryPayload(BaseDTO):
+    """Body of the public API's item search and count."""
+
+    # The query's own `to_dict`: a nested model would be serialised again, skipping it.
+    query: Dict[str, Any]
+
+
+class _CountStorageItemsResponse(BaseDTO):
+    count: int
 
 
 class ListFoldersParams(BaseDTO):

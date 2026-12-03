@@ -27,6 +27,7 @@ from uuid import UUID
 import requests
 
 import encord.exceptions
+from encord.beta.curation_query import CurationQuery
 from encord.client import EncordClient, EncordClientDataset, EncordClientProject
 from encord.client_metadata_schema import get_client_metadata_schema, set_client_metadata_schema_from_dict
 from encord.collection import Collection
@@ -117,7 +118,11 @@ from encord.orm.storage import (
     ListFoldersParams,
     ListItemsParams,
     StorageItemType,
+    _CountStorageItemsResponse,
+    _CurationQueryPayload,
+    _QueryStorageItemsParams,
 )
+from encord.orm.storage import StorageItem as OrmStorageItem
 from encord.project import Project, _load_project
 from encord.project_copy import ProjectCopyJob
 from encord.storage import (
@@ -148,6 +153,8 @@ CVAT_LONG_POLLING_MAX_REQUEST_TIME_SECONDS = 60
 DICOM_DEID_LONG_POLLING_RESPONSE_RETRY_N = 3
 DICOM_DEID_LONG_POLLING_SLEEP_ON_FAILURE_SECONDS = 10
 DICOM_DEID_LONG_POLLING_MAX_REQUEST_TIME_SECONDS = 60
+# The search route answers 400 to a larger page.
+_QUERY_STORAGE_ITEMS_MAX_PAGE_SIZE = 1000
 
 log = logging.getLogger(__name__)
 
@@ -1598,6 +1605,82 @@ class EncordUserClient:
         """
         internal_item_uuids: List[UUID] = [UUID(item) if isinstance(item, str) else item for item in item_uuids]
         return StorageItem._get_items(self._api_client, internal_item_uuids, sign_url)
+
+    def query_storage_items(
+        self,
+        query: CurationQuery,
+        *,
+        get_signed_urls: bool = False,
+        include_client_metadata: bool = False,
+        page_size: Optional[int] = None,
+    ) -> Iterator[StorageItem]:
+        """Lists the storage items that match a query, fetching a page at a time as you iterate.
+
+        **Early access:** part of the Curation beta; it may change before general availability.
+
+        Recently deleted files are left out, so this can yield fewer items than :meth:`count_storage_items` reports
+        for the same query.
+
+        Example:
+            >>> # The 1,000 files most similar to a description, most similar first.
+            >>> from encord.beta.curation_query import CurationQuery, RankBy, Scope
+            >>> query = CurationQuery(scope=Scope.folder(folder_uuid), rank_by=RankBy.similar_to_text("a dog", top_k=1000))
+            >>> items = list(user_client.query_storage_items(query))
+
+        Args:
+            query: The items to list. See :class:`encord.beta.curation_query.CurationQuery`.
+            get_signed_urls: Whether to fill in each item's signed URL.
+            include_client_metadata: Whether to fill in each item's ``client_metadata``, which is otherwise ``None``.
+                It makes the search slower.
+            page_size: Items per page, at least 1, or 100 if not given. Values above 1,000 are lowered to 1,000. A
+                query with ``rank_by`` returns its ``top_k`` items in one page, so it takes no ``page_size``.
+
+        Returns:
+            Iterator[StorageItem]: The matching items.
+
+        Raises:
+            ValueError: If ``page_size`` is below 1, or is given for a query with ``rank_by``.
+        """
+        if query.rank_by is not None and page_size is not None:
+            raise ValueError("A query with rank_by returns its top_k items in one page, so it takes no page_size")
+        if page_size is not None and page_size < 1:
+            raise ValueError(f"page_size must be at least 1, got {page_size}")
+
+        include = [
+            field
+            for field, wanted in (("clientMetadata", include_client_metadata), ("signedUrl", get_signed_urls))
+            if wanted
+        ]
+        params = _QueryStorageItemsParams(
+            page_size=None if page_size is None else min(page_size, _QUERY_STORAGE_ITEMS_MAX_PAGE_SIZE),
+            include=",".join(include) or None,
+        )
+        orm_items = self._api_client.post_paged_iterator(
+            "curation/items/search",
+            params=params,
+            payload=_CurationQueryPayload(query=query.to_dict()),
+            result_type=OrmStorageItem,
+        )
+        # A generator expression rather than `yield`, so that a bad page_size raises here, not on the first item.
+        return (StorageItem(self._api_client, item) for item in orm_items)
+
+    def count_storage_items(self, query: CurationQuery) -> int:
+        """Counts the storage items that match a query. The count can be up to five minutes old.
+
+        **Early access:** part of the Curation beta; it may change before general availability.
+
+        Args:
+            query: The items to count. See :class:`encord.beta.curation_query.CurationQuery`.
+
+        Returns:
+            int: The number of matching items.
+        """
+        return self._api_client.post(
+            "curation/items/count",
+            params=None,
+            payload=_CurationQueryPayload(query=query.to_dict()),
+            result_type=_CountStorageItemsResponse,
+        ).count
 
     def list_storage_folders(
         self,

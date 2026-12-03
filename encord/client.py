@@ -34,6 +34,7 @@ from uuid import UUID
 import requests
 
 import encord.exceptions
+from encord.beta.curation_query import CurationQuery, QueryItemsJob, QueryItemsJobState
 from encord.common.deprecated import deprecated
 from encord.configs import Config
 from encord.constants.enums import DataType
@@ -78,7 +79,9 @@ from encord.orm.dataset import (
     ReEncodeVideoTask,
     RemoveDatasetUsersPayload,
     Video,
+    _LinkQueryItemsPayload,
     _PublicDatasetUser,
+    _QueryItemsJobParams,
 )
 from encord.orm.dataset import Dataset as OrmDataset
 from encord.orm.group import (
@@ -145,6 +148,21 @@ LONG_POLLING_RESPONSE_RETRY_N = 3
 LONG_POLLING_SLEEP_ON_FAILURE_SECONDS = 10
 LONG_POLLING_MAX_REQUEST_TIME_SECONDS = 60
 LONG_POLLING_MAX_REQUEST_SINGLE_ITEM_TIME_SECONDS = 10
+
+# Link jobs support only SKIP and DUPLICATE.
+_LINK_QUERY_ITEMS_DUPLICATES_BEHAVIOR = {
+    DataLinkDuplicatesBehavior.SKIP: "skip",
+    DataLinkDuplicatesBehavior.DUPLICATE: "duplicate",
+}
+# Waiting stops at these. A state this SDK version doesn't know may be final, so waiting stops at it too.
+_QUERY_ITEMS_JOB_END_STATES = frozenset(
+    {
+        QueryItemsJobState.SUCCEEDED,
+        QueryItemsJobState.FAILED,
+        QueryItemsJobState.CANCELLED,
+        QueryItemsJobState.UNKNOWN,
+    }
+)
 
 logger = logging.getLogger(__name__)
 
@@ -668,6 +686,73 @@ class EncordClientDataset(EncordClient):
             row["_querier"] = self._querier
 
         return data_rows
+
+    def link_query_items_start(
+        self,
+        dataset_hash: UUID,
+        query: CurationQuery,
+        duplicates_behavior: DataLinkDuplicatesBehavior,
+    ) -> UUID:
+        """This function is documented in :meth:`encord.dataset.Dataset.link_query_items_start`."""
+        if duplicates_behavior not in _LINK_QUERY_ITEMS_DUPLICATES_BEHAVIOR:
+            raise ValueError(
+                f"duplicates_behavior must be SKIP or DUPLICATE when linking query items, got {duplicates_behavior}"
+            )
+
+        payload = _LinkQueryItemsPayload(
+            query=query.to_dict(),
+            duplicates_behavior=_LINK_QUERY_ITEMS_DUPLICATES_BEHAVIOR[duplicates_behavior],
+        )
+        job = self._api_client.post(
+            f"datasets/{dataset_hash}/link-query-items",
+            params=None,
+            payload=payload,
+            result_type=QueryItemsJob,
+            allow_retries=False,
+        )
+
+        logger.info("link_query_items job started with job_id=%s.", job.job_id)
+        logger.info("SDK process can be terminated, this will not affect successful job execution.")
+        return job.job_id
+
+    def link_query_items_get_result(self, dataset_hash: UUID, job_id: UUID, timeout_seconds: int) -> QueryItemsJob:
+        """This function is documented in :meth:`encord.dataset.Dataset.link_query_items_get_result`."""
+        deadline = time.monotonic() + timeout_seconds
+        failed_requests_count = 0
+
+        while True:
+            remaining_seconds = max(0, ceil(deadline - time.monotonic()))
+            try:
+                job = self._api_client.get(
+                    f"datasets/{dataset_hash}/link-query-items/jobs/{job_id}",
+                    params=_QueryItemsJobParams(
+                        timeout_seconds=min(remaining_seconds, LONG_POLLING_MAX_REQUEST_TIME_SECONDS)
+                    ),
+                    result_type=QueryItemsJob,
+                )
+            except (
+                requests.exceptions.RequestException,
+                encord.exceptions.RequestException,
+            ):
+                failed_requests_count += 1
+                if failed_requests_count >= LONG_POLLING_RESPONSE_RETRY_N:
+                    raise
+                retry_delay_seconds = LONG_POLLING_SLEEP_ON_FAILURE_SECONDS
+                if retry_delay_seconds >= deadline - time.monotonic():
+                    raise
+                time.sleep(retry_delay_seconds)
+                continue
+
+            failed_requests_count = 0
+            if job.state in _QUERY_ITEMS_JOB_END_STATES or time.monotonic() >= deadline:
+                return job
+            logger.info(
+                "link_query_items job %s is %s: processed %s of %s files",
+                job_id,
+                job.state.value,
+                job.processed,
+                job.total,
+            )
 
     def delete_data(self, data_hashes: Union[List[str], str]):
         """This function is documented in :meth:`encord.dataset.Dataset.delete_data`."""

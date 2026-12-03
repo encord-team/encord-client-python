@@ -59,9 +59,25 @@ have finished. Use `statuses` and `sort` to filter and order tasks; terminal
 stages accept neither. Use `workflow.get_task(id=task_id)` to fetch one task,
 including a past visit to a stage.
 
-A task's target can also be a slice, dataset, or subset. Check its type before
-using `data_hash`, because not every target has one. Retrieve labels, media,
-and subset contents separately; they are not included with the task.
+A task can target a whole data unit, a slice, a group subset, a dataset, or a
+dataset subset. Dataset and dataset-subset targets have no data hash or data
+title. Retrieve labels, media, and subset contents separately.
+
+Filters combine with AND. For the list filters below, pass 1 to 100 values.
+Any value in the list can match.
+
+| Filter | What it matches |
+| --- | --- |
+| `data_hashes` | The target's data hash. A video hash also matches slices, and a group hash also matches subsets of that group. |
+| `dataset_hashes` | The target's dataset hash, including whole datasets and dataset subsets. |
+| `data_title` | A literal, case-insensitive substring of the data title. Use at least four consecutive letters or digits. |
+| `assignee_emails` or `assignee_ids` | The current assignee on Annotation, Review, or Skip stages. Use one of these filters per call. |
+
+A file's hash does not match subsets that merely contain the file.
+
+Unknown and disabled accounts are skipped when filtering by email. If none
+of the emails resolve, the result is empty. Filtering for work assigned to a
+disabled account requires a known user ID passed in `assignee_ids`.
 
 ## Annotation and Review work
 
@@ -94,16 +110,43 @@ task. It requires project management access and acts on whoever is assigned when
 the request is processed. The assignment's `assigned_to` and `assigned_by` fields
 contain user IDs, not emails; `assign()` accepts an eligible user's email.
 
-## Batches and outcomes
+### Reviewing labels
+
+`task.get_label_reviews()` fetches all reviews for the task when iteration starts.
+Single-review methods send one request each. For bulk work, use
+`task.decide_label_reviews()` to apply a batch atomically to one task.
+
+```python
+from encord.workflow_v3 import ApproveLabelReview, RejectLabelReview
+
+result = task.decide_label_reviews([
+    ApproveLabelReview(good_review),
+    RejectLabelReview(bad_review, comment="Wrong class"),
+])
+```
+
+New rejection threads cover the whole label by default. Use `FrameRanges` to
+limit a new thread to specific frames. Existing threads reopen at their
+original location. For issue tags, use `tag.uuid` from `project.get_issue_tags()`.
+
+`review.mark_missing()` reopens a resolved missing-label report. Use
+`MarkLabelReviewMissing(review)` in a batch. If the decision is already
+`MISSING`, add feedback to the existing issue thread.
+
+Check `result.task_submitted` before calling `task.submit()`. A decision can
+submit the task automatically. Review snapshots keep their original decisions,
+so fetch the reviews again after a change or a conflict.
+
+## Task batches and outcomes
 
 Use `stage.submit_tasks(prepared_tasks, pathway_name="Continue")` to submit
 prepared tasks from the same stage through one pathway. Use
-`workflow.release_tasks(manual_tasks)` to release Annotation and Review tasks
+`workflow.release_tasks(manual_tasks)` to release Annotation, Review, and Skip tasks
 across stages in the same project. If any task fails, the whole batch is rejected.
 Empty batches raise `ValueError`; batches exceeding the server's size limit raise
 `InvalidArgumentsError`.
 
-Actions return `None` and do not update the task objects you already have. Fetch
+Task actions return `None` and do not update the task objects you already have. Fetch
 the task again with `workflow.get_task(id=task.id)` to see its latest state.
 
 If a task is no longer available for an action, you may receive `StaleTaskError`.

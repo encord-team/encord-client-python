@@ -14,6 +14,7 @@ _TASK_CLASS_BY_STAGE_TYPE: Dict[StageType, Type[tasks.Task]] = {
     StageType.EXTERNAL: tasks.ExternalTask,
     StageType.ANNOTATION: tasks.AnnotationTask,
     StageType.REVIEW: tasks.ReviewTask,
+    StageType.SKIP: tasks.SkipTask,
 }
 
 
@@ -83,6 +84,11 @@ def list_tasks(
     *,
     statuses: Optional[Sequence[TaskStatus]] = None,
     sort: Optional[TaskSort] = None,
+    data_hashes: Optional[Sequence[Union[str, UUID]]] = None,
+    dataset_hashes: Optional[Sequence[Union[str, UUID]]] = None,
+    data_title: Optional[str] = None,
+    assignee_emails: Optional[Sequence[str]] = None,
+    assignee_ids: Optional[Sequence[str]] = None,
 ) -> Iterator[tasks.Task]:
     if statuses is not None and any(
         not isinstance(status, TaskStatus) or status is TaskStatus.UNKNOWN for status in statuses
@@ -90,7 +96,27 @@ def list_tasks(
         raise ValueError("statuses must contain known TaskStatus values.")
     if sort is not None and not isinstance(sort, TaskSort):
         raise ValueError("sort must be a TaskSort value.")
-    params = dto.TasksQueryParams(statuses=None if statuses is None else list(statuses), sort=sort)
+    if assignee_emails is not None and assignee_ids is not None:
+        raise ValueError("Specify either assignee_emails or assignee_ids.")
+    for name, values in (
+        ("data_hashes", data_hashes),
+        ("dataset_hashes", dataset_hashes),
+        ("assignee_emails", assignee_emails),
+        ("assignee_ids", assignee_ids),
+    ):
+        if isinstance(values, str):
+            raise ValueError(f"{name} expects a list of values. Wrap a single value in a list.")
+        if values is not None and not values:
+            raise ValueError(f"{name} must be a nonempty sequence.")
+    params = dto.TasksQueryParams(
+        statuses=None if statuses is None else list(statuses),
+        sort=sort,
+        data_ids=None if data_hashes is None else list(data_hashes),
+        dataset_ids=None if dataset_hashes is None else list(dataset_hashes),
+        data_title=data_title,
+        assignee_emails=None if assignee_emails is None else list(assignee_emails),
+        assignee_ids=None if assignee_ids is None else list(assignee_ids),
+    )
     return (
         _construct(client, record)
         for record in client.api_client.get_paged_iterator(

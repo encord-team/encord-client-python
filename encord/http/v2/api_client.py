@@ -103,6 +103,33 @@ class ApiClient:
             else:
                 break
 
+    def post_paged_iterator(
+        self,
+        path: str,
+        *,
+        params: BaseDTO,
+        payload: BaseDTO,
+        result_type: Type[T],
+    ) -> Iterator[T]:
+        """Like :meth:`get_paged_iterator`, for a paged route that takes a body. Every page sends the same body."""
+        if not hasattr(params, "page_token"):
+            raise ValueError("params must have a page_token attribute for paging to work")
+
+        while True:
+            page = self.post(
+                path,
+                params=params,
+                payload=payload,
+                result_type=Page[result_type],  # type: ignore[valid-type]
+            )
+
+            yield from page.results
+
+            if page.next_page_token is not None:
+                params.page_token = page.next_page_token
+            else:
+                break
+
     def delete(
         self, path: str, params: Optional[BaseDTO], result_type: Optional[Type[T]] = None, allow_none: bool = False
     ) -> T:

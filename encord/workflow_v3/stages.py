@@ -22,7 +22,7 @@ from encord.workflow_v3.settings import (
     StartStageSettingsV1,
     UnknownStageSettings,
 )
-from encord.workflow_v3.tasks import AnnotationTask, ExternalTask, ReviewTask, Task
+from encord.workflow_v3.tasks import AnnotationTask, ExternalTask, ReviewTask, SkipTask, Task
 
 SettingsT = TypeVar("SettingsT", bound=Settings)
 TaskT = TypeVar("TaskT", bound=Task, covariant=True)
@@ -43,18 +43,68 @@ class Stage(Generic[SettingsT, TaskT]):
         return f"{type(self).__name__}(id='{self.id}', name={self.name!r})"
 
     def get_tasks(
-        self, *, statuses: Optional[Sequence[TaskStatus]] = None, sort: Optional[TaskSort] = None
+        self,
+        *,
+        statuses: Optional[Sequence[TaskStatus]] = None,
+        sort: Optional[TaskSort] = None,
+        data_hashes: Optional[Sequence[Union[str, UUID]]] = None,
+        dataset_hashes: Optional[Sequence[Union[str, UUID]]] = None,
+        data_title: Optional[str] = None,
     ) -> Iterator[TaskT]:
         """Iterate permitted current tasks, fetching pages lazily without assigning work.
 
-        Invalid status and sort values are rejected immediately. Backend validation
-        and request errors occur during iteration. This is a changing queue, not
-        a snapshot. Terminal stages use newest-arrival ordering and reject both
-        statuses and sort arguments.
+        Tasks must match every filter. List filters match any value in the list.
+        Hash filters match the target's own identifiers. A subset does not match
+        the hash of a member file. The title filter matches a literal, case-insensitive
+        substring and requires four consecutive letters or digits.
+
+        Invalid status and sort values raise at call time. Backend validation
+        and requests happen during iteration, and the queue can change between
+        pages. Terminal stages order by newest arrival and reject status and sort filters.
         """
         return cast(
             Iterator[TaskT],
-            _task_reads.list_tasks(self._client, self.id, statuses=statuses, sort=sort),
+            _task_reads.list_tasks(
+                self._client,
+                self.id,
+                statuses=statuses,
+                sort=sort,
+                data_hashes=data_hashes,
+                dataset_hashes=dataset_hashes,
+                data_title=data_title,
+            ),
+        )
+
+
+class _ManualStage(Stage[SettingsT, TaskT]):
+    def get_tasks(
+        self,
+        *,
+        statuses: Optional[Sequence[TaskStatus]] = None,
+        sort: Optional[TaskSort] = None,
+        data_hashes: Optional[Sequence[Union[str, UUID]]] = None,
+        dataset_hashes: Optional[Sequence[Union[str, UUID]]] = None,
+        data_title: Optional[str] = None,
+        assignee_emails: Optional[Sequence[str]] = None,
+        assignee_ids: Optional[Sequence[str]] = None,
+    ) -> Iterator[TaskT]:
+        """List current tasks as in Stage.get_tasks(), with optional assignee filtering.
+
+        Pass either assignee emails or user IDs from `task.assignment.assigned_to`.
+        """
+        return cast(
+            Iterator[TaskT],
+            _task_reads.list_tasks(
+                self._client,
+                self.id,
+                statuses=statuses,
+                sort=sort,
+                data_hashes=data_hashes,
+                dataset_hashes=dataset_hashes,
+                data_title=data_title,
+                assignee_emails=assignee_emails,
+                assignee_ids=assignee_ids,
+            ),
         )
 
 
@@ -66,7 +116,7 @@ class StartStage(Stage[Union[StartStageSettingsV1, UnknownStageSettings], Task])
 
 
 @dataclass(frozen=True, repr=False)
-class AnnotationStage(Stage[Union[AnnotationStageSettingsV1, UnknownStageSettings], AnnotationTask]):
+class AnnotationStage(_ManualStage[Union[AnnotationStageSettingsV1, UnknownStageSettings], AnnotationTask]):
     """Manual annotation of targets."""
 
     stage_type: ClassVar[Literal[StageType.ANNOTATION]] = StageType.ANNOTATION
@@ -97,7 +147,7 @@ class AnnotationStage(Stage[Union[AnnotationStageSettingsV1, UnknownStageSetting
 
 
 @dataclass(frozen=True, repr=False)
-class ReviewStage(Stage[Union[ReviewStageSettingsV1, UnknownStageSettings], ReviewTask]):
+class ReviewStage(_ManualStage[Union[ReviewStageSettingsV1, UnknownStageSettings], ReviewTask]):
     """Manual review of targets and labels."""
 
     stage_type: ClassVar[Literal[StageType.REVIEW]] = StageType.REVIEW
@@ -170,8 +220,8 @@ class ArchiveStage(Stage[Union[ArchiveStageSettingsV1, UnknownStageSettings], Ta
 
 
 @dataclass(frozen=True, repr=False)
-class SkipStage(Stage[Union[SkipStageSettingsV1, UnknownStageSettings], Task]):
-    """Terminal stage for the Skip outcome."""
+class SkipStage(_ManualStage[Union[SkipStageSettingsV1, UnknownStageSettings], SkipTask]):
+    """A live holding queue for project managers."""
 
     stage_type: ClassVar[Literal[StageType.SKIP]] = StageType.SKIP
 

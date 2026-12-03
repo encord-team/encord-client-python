@@ -123,6 +123,11 @@ class TasksQueryParams(BaseDTO):
     page_token: Optional[str] = None
     sort: Optional[TaskSort] = None
     statuses: Optional[list[TaskStatus]] = None
+    data_ids: Optional[list[Union[str, UUID]]] = None
+    dataset_ids: Optional[list[Union[str, UUID]]] = None
+    data_title: Optional[str] = None
+    assignee_emails: Optional[list[str]] = None
+    assignee_ids: Optional[list[str]] = None
 
 
 class PathwayById(BaseDTO):

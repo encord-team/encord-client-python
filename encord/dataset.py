@@ -14,10 +14,11 @@ from pathlib import Path
 from typing import Collection, Dict, Iterable, List, Optional, TextIO, Union
 from uuid import UUID
 
+from encord.beta.curation_query import CurationQuery, QueryItemsJob, QueryItemsJobState
 from encord.client import EncordClientDataset
 from encord.common.deprecated import deprecated
 from encord.constants.enums import DataType
-from encord.exceptions import DatasetError
+from encord.exceptions import DatasetError, QueryItemsJobFailedError
 from encord.http.utils import CloudUploadSettings
 from encord.orm.cloud_integration import CloudIntegration
 from encord.orm.dataset import (
@@ -386,6 +387,84 @@ class Dataset:
 
         """
         return self._client.link_items(item_uuids, duplicates_behavior)
+
+    def link_query_items(
+        self,
+        query: CurationQuery,
+        *,
+        duplicates_behavior: DataLinkDuplicatesBehavior = DataLinkDuplicatesBehavior.SKIP,
+        timeout_seconds: int = 1 * 24 * 60 * 60,  # 1 day
+    ) -> QueryItemsJob:
+        """Links every storage item that matches a query to the dataset, and waits for the job to end.
+
+        **Early access:** part of the Curation beta; it may change before general availability.
+
+        Linking creates tasks in every project attached to the dataset. If the job fails, the items it linked stay
+        linked, and running the same query again with ``SKIP`` links the rest. A query with ``rank_by`` that matches
+        no items raises :class:`encord.exceptions.InvalidArgumentsError`.
+
+        Example:
+            >>> # Link the 1,000 files most similar to a description.
+            >>> from encord.beta.curation_query import CurationQuery, RankBy, Scope
+            >>> rank_by = RankBy.similar_to_text("a dog", top_k=1000)
+            >>> dataset.link_query_items(CurationQuery(scope=Scope.folder(folder_uuid), rank_by=rank_by))
+
+        Args:
+            query: The items to link. See :class:`encord.beta.curation_query.CurationQuery`.
+            duplicates_behavior: What to do with items already in the dataset: ``SKIP`` or ``DUPLICATE``.
+            timeout_seconds: How long to wait. A job still running then is returned as ``PENDING``.
+
+        Returns:
+            QueryItemsJob: The job.
+
+        Raises:
+            ValueError: If ``duplicates_behavior`` is ``FAIL``.
+            :class:`encord.exceptions.InvalidArgumentsError`: If the query matches more than 25,000 items.
+            :class:`encord.exceptions.QueryItemsJobFailedError`: If the job failed. Its ``job`` says how far it got.
+        """
+        job = self.link_query_items_get_result(
+            self.link_query_items_start(query, duplicates_behavior=duplicates_behavior),
+            timeout_seconds=timeout_seconds,
+        )
+        if job.state == QueryItemsJobState.FAILED:
+            raise QueryItemsJobFailedError(job)
+        return job
+
+    def link_query_items_start(
+        self,
+        query: CurationQuery,
+        *,
+        duplicates_behavior: DataLinkDuplicatesBehavior = DataLinkDuplicatesBehavior.SKIP,
+    ) -> UUID:
+        """Starts the job that :meth:`link_query_items` runs, and returns its ID without waiting for it.
+
+        **Early access:** part of the Curation beta; it may change before general availability.
+
+        Takes the same arguments as :meth:`link_query_items`, apart from ``timeout_seconds``, and raises the same
+        ``ValueError``. Follow the job with :meth:`link_query_items_get_result`.
+
+        Returns:
+            UUID: The job's ID.
+        """
+        return self._client.link_query_items_start(convert_to_uuid(self.dataset_hash), query, duplicates_behavior)
+
+    def link_query_items_get_result(
+        self,
+        job_id: UUID,
+        *,
+        timeout_seconds: int = 1 * 24 * 60 * 60,  # 1 day
+    ) -> QueryItemsJob:
+        """Gets a job from :meth:`link_query_items_start`, waiting up to ``timeout_seconds`` for it to end.
+
+        **Early access:** part of the Curation beta; it may change before general availability.
+
+        Returns as soon as the job ends. Pass ``timeout_seconds=0`` to check it once. Unlike :meth:`link_query_items`,
+        it doesn't raise if the job failed: check its ``state``.
+
+        Returns:
+            QueryItemsJob: The job, as it was when it ended or the wait ran out.
+        """
+        return self._client.link_query_items_get_result(convert_to_uuid(self.dataset_hash), job_id, timeout_seconds)
 
     def delete_data(self, data_hashes: Union[List[str], str]):
         """Delete a video/image group from a dataset.

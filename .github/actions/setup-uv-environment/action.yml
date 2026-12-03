@@ -9,6 +9,12 @@ inputs:
     description: "UV version to use"
     default: 0.13.6
     required: false
+  keep-safe-chain:
+    description: >
+      Leave Aikido Safe Chain active after this action, for jobs that install more packages afterwards.
+      Such a job should remove it itself (`safe-chain teardown`) before it runs tests.
+    default: "false"
+    required: false
 
 runs:
   using: "composite"
@@ -26,6 +32,25 @@ runs:
       with:
         version: ${{ inputs.uv-version }}
         enable-cache: "false"
+
+    # Aikido Safe Chain checks package downloads for malware and enforces a minimum package age.
+    # It works through shims on PATH, and GitHub prepends every later PATH addition, so it has to
+    # come AFTER setup-python and setup-uv: set up before them, `uv` resolves to the real binary.
+    # Installed inline (Aikido's documented CI install: pinned release, sha256-checked installer)
+    # and not through encord-team/custom-github-actions, because this action is synced to the
+    # public repository, which cannot use a private action.
+    - name: Setup Aikido Safe Chain
+      shell: bash
+      env:
+        SAFE_CHAIN_VERSION_PIN: "1.5.29"
+        # sha256 of install-safe-chain.sh from the 1.5.29 release; the script pins and verifies the binary.
+        SAFE_CHAIN_INSTALLER_SHA256: "e9bfa05430bca0efcf26e5a0f06d09b9da8cc21de2e0ffab03f512dde649ebbe"
+      run: |
+        set -euo pipefail
+        curl -fsSL "https://github.com/AikidoSec/safe-chain/releases/download/${SAFE_CHAIN_VERSION_PIN}/install-safe-chain.sh" -o "$RUNNER_TEMP/install-safe-chain.sh"
+        echo "${SAFE_CHAIN_INSTALLER_SHA256}  $RUNNER_TEMP/install-safe-chain.sh" | sha256sum -c -
+        sh "$RUNNER_TEMP/install-safe-chain.sh" --ci
+        rm -f "$RUNNER_TEMP/install-safe-chain.sh"
 
     - name: Restore uv cache
       id: cached-uv
@@ -49,3 +74,12 @@ runs:
       run: |
         echo "VIRTUAL_ENV=.venv" >> $GITHUB_ENV
       shell: bash
+
+    # Safe Chain wraps every uv/python call in a local proxy. Only installs need that, so it is
+    # removed once this action's installs are done and later steps run the real tools, as before.
+    - name: Remove Aikido Safe Chain
+      if: inputs.keep-safe-chain != 'true'
+      shell: bash
+      run: |
+        safe-chain teardown
+        rm -rf ~/.safe-chain

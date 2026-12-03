@@ -29,6 +29,8 @@ from encord.workflow_v3 import (
     ExternalTask,
     ReviewStage,
     ReviewTask,
+    SkipStage,
+    SkipTask,
     StageType,
     StartStage,
     TargetType,
@@ -149,6 +151,7 @@ def test_known_malformed_targets_are_not_downgraded_to_unknown(task_payload: Dic
         ("EXTERNAL", ExternalTask),
         ("ANNOTATION", AnnotationTask),
         ("REVIEW", ReviewTask),
+        ("SKIP", SkipTask),
         ("START", Task),
         ("PERCENTAGE_ROUTER", Task),
         ("COMPLETE", Task),
@@ -205,11 +208,13 @@ def test_stage_specific_retrieval_has_precise_static_task_types(workflow_v3_payl
     external = workflow.get_stage(id=UUID(int=4), type_=ExternalStage)
     annotation = workflow.get_stage(id=UUID(int=2), type_=AnnotationStage)
     review = workflow.get_stage(id=UUID(int=3), type_=ReviewStage)
+    skip = workflow.get_stage(id=UUID(int=7), type_=SkipStage)
     start = workflow.get_stage(id=UUID(int=1), type_=StartStage)
 
     assert_type(external.get_tasks(), Iterator[ExternalTask])
-    assert_type(annotation.get_tasks(), Iterator[AnnotationTask])
-    assert_type(review.get_tasks(), Iterator[ReviewTask])
+    assert_type(annotation.get_tasks(assignee_emails=["annotator@example.com"]), Iterator[AnnotationTask])
+    assert_type(review.get_tasks(assignee_ids=["reviewer-id"]), Iterator[ReviewTask])
+    assert_type(skip.get_tasks(assignee_emails=["annotator@example.com"]), Iterator[SkipTask])
     assert_type(start.get_tasks(), Iterator[Task])
 
     api.get.assert_not_called()
@@ -256,16 +261,29 @@ def test_unfamiliar_status_is_readable_but_cannot_be_sent_as_a_filter(
         ({"statuses": [TaskStatus.UNKNOWN]}, "known TaskStatus"),
         ({"sort": "priority"}, "TaskSort"),
         ({"sort": TaskStatus.ENTERED}, "TaskSort"),
+        ({"data_hashes": []}, "nonempty sequence"),
+        ({"data_hashes": "single-hash"}, "Wrap a single value in a list"),
+        ({"assignee_emails": ["annotator@example.com"], "assignee_ids": ["user-id"]}, "Specify either"),
     ],
 )
 def test_invalid_task_filters_raise_at_call_time_without_making_a_request(
     workflow_v3_payload: Dict[str, Any], arguments: Dict[str, Any], error_message: str
 ) -> None:
     workflow, api = _workflow(workflow_v3_payload)
-    stage = workflow.get_stage(id=UUID(int=4))
+    stage = workflow.get_stage(id=UUID(int=2), type_=AnnotationStage)
 
     with pytest.raises(ValueError, match=error_message):
         stage.get_tasks(**arguments)
+
+    api.get.assert_not_called()
+
+
+def test_nonmanual_stage_rejects_assignee_filter_before_making_a_request(workflow_v3_payload: Dict[str, Any]) -> None:
+    workflow, api = _workflow(workflow_v3_payload)
+    stage = workflow.get_stage(id=UUID(int=4), type_=ExternalStage)
+
+    with pytest.raises(TypeError, match="unexpected keyword argument 'assignee_emails'"):
+        stage.get_tasks(assignee_emails=["annotator@example.com"])  # type: ignore[call-arg]
 
     api.get.assert_not_called()
 
@@ -275,16 +293,22 @@ def test_task_filters_are_copied_at_call_time_without_fetching_until_iteration(
 ) -> None:
     workflow, api = _workflow(workflow_v3_payload)
     api.get.return_value = Page[dto.TaskDTO].from_dict({"results": []})
-    stage = workflow.get_stage(id=UUID(int=4))
+    stage = workflow.get_stage(id=UUID(int=2), type_=AnnotationStage)
     statuses = [TaskStatus.ENTERED]
 
-    iterator = stage.get_tasks(statuses=statuses, sort=TaskSort.CREATED_AT)
+    emails = ["annotator@example.com"]
+    iterator = stage.get_tasks(statuses=statuses, sort=TaskSort.CREATED_AT, assignee_emails=emails)
     statuses[:] = [TaskStatus.UNKNOWN]
+    emails.clear()
 
     api.get.assert_not_called()
     assert list(iterator) == []
     api.get.assert_called_once()
-    assert api.get.call_args.kwargs["params"].to_dict() == {"statuses": ["entered"], "sort": "createdAt"}
+    assert api.get.call_args.kwargs["params"].to_dict() == {
+        "statuses": ["entered"],
+        "sort": "createdAt",
+        "assigneeEmails": ["annotator@example.com"],
+    }
 
 
 def test_filters_are_forwarded_and_each_iteration_owns_its_pagination_state(
@@ -331,6 +355,7 @@ def test_http_transport_serializes_filters_and_cursor_and_parses_two_pages_and_d
 ) -> None:
     api = ApiClient(BearerConfig("test-token", domain="https://sdk-test.invalid"))
     workflow = Workflow(api, UUID(int=10000), WorkflowV3DTO.from_dict(workflow_v3_payload))
+    task_payload = {**task_payload, "stageId": str(UUID(int=2)), "stageType": "ANNOTATION"}
     later_visit = {**deepcopy(task_payload), "id": str(UUID(int=201)), "status": "processingFailed"}
     payloads = iter(
         [
@@ -351,21 +376,33 @@ def test_http_transport_serializes_filters_and_cursor_and_parses_two_pages_and_d
         return response
 
     with patch.object(HTTPAdapter, "send", side_effect=send) as transport:
-        iterator = workflow.get_stage(id=UUID(int=4)).get_tasks(
-            statuses=[TaskStatus.ENTERED, TaskStatus.PROCESSING_FAILED], sort=TaskSort.CREATED_AT
+        iterator = workflow.get_stage(id=UUID(int=2), type_=AnnotationStage).get_tasks(
+            statuses=[TaskStatus.ENTERED, TaskStatus.PROCESSING_FAILED],
+            sort=TaskSort.CREATED_AT,
+            data_hashes=[UUID(int=5), str(UUID(int=6))],
+            dataset_hashes=(str(UUID(int=7)),),
+            data_title="test%_clip",
+            assignee_ids=["opaque-user-id"],
         )
         transport.assert_not_called()
         visits = list(iterator)
         detail = workflow.get_task(id=visits[1].id)
 
     requests = [call.args[0] for call in transport.call_args_list]
-    first_query = {"statuses": ["entered", "processingFailed"], "sort": ["createdAt"]}
+    first_query = {
+        "statuses": ["entered", "processingFailed"],
+        "sort": ["createdAt"],
+        "dataIds": [str(UUID(int=5)), str(UUID(int=6))],
+        "datasetIds": [str(UUID(int=7))],
+        "dataTitle": ["test%_clip"],
+        "assigneeIds": ["opaque-user-id"],
+    }
     assert len(requests) == 3
     assert [request.method for request in requests] == ["GET", "GET", "GET"]
     assert parse_qs(urlparse(requests[0].url).query) == first_query
     assert parse_qs(urlparse(requests[1].url).query) == {**first_query, "pageToken": ["opaque+/="]}
     assert urlparse(requests[0].url).path == (
-        f"/v2/public/projects/{UUID(int=10000)}/workflow-v3/stages/{UUID(int=4)}/tasks"
+        f"/v2/public/projects/{UUID(int=10000)}/workflow-v3/stages/{UUID(int=2)}/tasks"
     )
     assert urlparse(requests[1].url).path == urlparse(requests[0].url).path
     assert requests[2].url.endswith(f"/workflow-v3/tasks/{UUID(int=201)}")

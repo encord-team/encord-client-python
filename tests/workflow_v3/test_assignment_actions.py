@@ -4,11 +4,14 @@ from encord.exceptions import (
     EncordException,
     ResourceExistsError,
 )
+from encord.http.v2.payloads import Page
 from encord.orm import tasks_v3 as dto
 from encord.workflow_v3 import (
     AnnotationTask,
     ManualTask,
     ReviewTask,
+    SkipStage,
+    SkipTask,
     StaleTaskError,
     TaskStatus,
 )
@@ -21,6 +24,7 @@ from tests.workflow_v3.helpers import _workflow
     [
         ("ANNOTATION", AnnotationTask),
         ("REVIEW", ReviewTask),
+        ("SKIP", SkipTask),
     ],
 )
 def test_manual_assignment_returns_none_without_refreshing_or_mutating_the_snapshot(
@@ -55,6 +59,7 @@ def test_assignment_payload_requires_an_email(payload) -> None:
         dto.AssignTaskPayload.from_dict(payload)
 
 
+@pytest.mark.parametrize(("stage_type", "task_class"), [("ANNOTATION", AnnotationTask), ("SKIP", SkipTask)])
 @pytest.mark.parametrize(
     "assignment",
     [
@@ -67,13 +72,13 @@ def test_assignment_payload_requires_an_email(payload) -> None:
     ],
 )
 def test_release_identifies_only_the_visit_even_for_unassigned_or_historical_snapshots(
-    workflow_v3_payload, task_payload, assignment
+    workflow_v3_payload, task_payload, assignment, stage_type, task_class
 ) -> None:
     workflow, api = _workflow(workflow_v3_payload)
-    task_payload.update(stageType="ANNOTATION", assignment=assignment, status="done")
+    task_payload.update(stageType=stage_type, assignment=assignment, status="done")
     api.get.return_value = dto.TaskDTO.from_dict(task_payload)
     original = workflow.get_task(id=task_payload["id"])
-    assert isinstance(original, AnnotationTask)
+    assert type(original) is task_class
     api.reset_mock()
     before = original.assignment
 
@@ -88,10 +93,33 @@ def test_release_identifies_only_the_visit_even_for_unassigned_or_historical_sna
     api.get.assert_not_called()
 
 
-@pytest.mark.parametrize("operation,args", [("assign", ("alice@example.com",)), ("release", ())])
-def test_manual_actions_report_stale_visits_with_context(workflow_v3_payload, task_payload, operation, args) -> None:
+def test_skip_tasks_from_the_live_queue_can_be_released_in_bulk(workflow_v3_payload, task_payload) -> None:
     workflow, api = _workflow(workflow_v3_payload)
-    task_payload["stageType"] = "ANNOTATION"
+    stage = workflow.get_stage(name="SKIP", type_=SkipStage)
+    task_payload.update(stageType="SKIP", stageId=str(stage.id))
+    api.get.return_value = Page[dto.TaskDTO].from_dict({"results": [task_payload]})
+    api.post.return_value = None
+
+    tasks = list(stage.get_tasks(statuses=[TaskStatus.ENTERED]))
+    result = workflow.release_tasks(tasks)
+
+    [task] = tasks
+    assert isinstance(task, SkipTask)
+    assert result is None
+    api.get.assert_called_once()
+    assert api.get.call_args.args[0].endswith(f"stages/{stage.id}/tasks")
+    api.post.assert_called_once()
+    assert api.post.call_args.args[0].endswith("/workflow-v3/tasks/release")
+    assert api.post.call_args.kwargs["payload"].task_ids == [task.id]
+
+
+@pytest.mark.parametrize("stage_type", ["ANNOTATION", "SKIP"])
+@pytest.mark.parametrize("operation,args", [("assign", ("alice@example.com",)), ("release", ())])
+def test_manual_actions_report_stale_visits_with_context(
+    workflow_v3_payload, task_payload, operation, args, stage_type
+) -> None:
+    workflow, api = _workflow(workflow_v3_payload)
+    task_payload["stageType"] = stage_type
     api.get.return_value = dto.TaskDTO.from_dict(task_payload)
     task = workflow.get_task(id=task_payload["id"])
     conflict = ResourceExistsError("Opaque error message")

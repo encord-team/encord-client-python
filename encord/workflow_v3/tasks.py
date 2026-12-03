@@ -2,12 +2,13 @@
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import ClassVar, Literal, Optional, Union
+from typing import ClassVar, Iterator, Literal, Optional, Sequence, Union
 from uuid import UUID
 
 from encord.orm.tasks_v3 import TargetType, TaskStatus
 from encord.orm.workflow_v3 import StageType
 from encord.workflow_v3._client import WorkflowClient
+from encord.workflow_v3.label_reviews import LabelReview, LabelReviewAction, LabelReviewsResult
 
 
 @dataclass(frozen=True)
@@ -156,6 +157,11 @@ class ManualTask(Task):
 
 
 @dataclass(frozen=True)
+class SkipTask(ManualTask):
+    """A task waiting at a Skip stage. Assignment and release require project management access."""
+
+
+@dataclass(frozen=True)
 class AnnotationTask(ManualTask):
     """A task at an Annotation stage."""
 
@@ -182,6 +188,23 @@ class AnnotationTask(ManualTask):
 @dataclass(frozen=True)
 class ReviewTask(ManualTask):
     """A task at a Review stage."""
+
+    def get_label_reviews(self) -> Iterator[LabelReview]:
+        """Iterate through the task's label reviews, fetched in one request on first iteration."""
+        from encord.workflow_v3._label_review_actions import list_label_reviews
+
+        return list_label_reviews(self._client, self.id)
+
+    def decide_label_reviews(self, actions: Sequence[LabelReviewAction]) -> LabelReviewsResult:
+        """Apply decisions atomically to reviews on this task.
+
+        Empty batches raise ValueError. The backend enforces batch limits.
+        An unavailable task or changed decision raises StaleTaskError. Decisions
+        leave snapshots unchanged, and sent requests are not automatically retried.
+        """
+        from encord.workflow_v3._label_review_actions import decide_label_reviews
+
+        return decide_label_reviews(self._client, self.id, actions)
 
     def submit(
         self,

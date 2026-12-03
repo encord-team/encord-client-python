@@ -79,6 +79,20 @@ class _PublicDatasetUser(BaseDTO):
     user_role: DatasetUserRole
 
 
+class _LinkQueryItemsPayload(BaseDTO):
+    """Body of the public API's dataset link query items route."""
+
+    # The query's own `to_dict`: a nested model would be serialised again, skipping it.
+    query: Dict[str, Any]
+    duplicates_behavior: str
+
+
+class _QueryItemsJobParams(BaseDTO):
+    """Query string of the public API's dataset job status route."""
+
+    timeout_seconds: int
+
+
 class DatasetUsers:
     pass
 

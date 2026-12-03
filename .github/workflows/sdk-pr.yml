@@ -24,6 +24,8 @@ jobs:
         uses: ./.github/actions/setup-uv-environment
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+          # Stays on for the pre-commit step, which installs pre-commit itself.
+          keep-safe-chain: "true"
 
       - name: Run linting, type checking and testing
         uses: pre-commit/action@v3.0.1

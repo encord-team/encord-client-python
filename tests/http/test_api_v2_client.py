@@ -1,11 +1,13 @@
 import json
 from datetime import datetime
-from typing import Type, Union
+from typing import Any, List, Optional, Type, Union
 from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from pydantic import BaseModel
-from requests import Session
+from requests import PreparedRequest, Response, Session
+from requests.adapters import HTTPAdapter
 
 from encord.configs import SshConfig
 from encord.exceptions import UnknownException
@@ -158,3 +160,39 @@ def test_status_just_past_2xx_is_an_error(api_client: ApiClient, mock_http_clien
 
     with pytest.raises(UnknownException):
         api_client.post("/", params=None, payload=None, result_type=TestPayload)
+
+
+class _PageParams(BaseDTO):
+    page_token: Optional[str] = None
+    page_size: int
+
+
+def test_post_paged_iterator_sends_the_same_body_for_every_page(api_client: ApiClient) -> None:
+    pages = [
+        {"results": [{"payload": "a"}, {"payload": "b"}], "nextPageToken": "t1"},
+        # A page can be empty and still have a next one: search drops files deleted since Curation saw them.
+        {"results": [], "nextPageToken": "t2"},
+        {"results": [{"payload": "c"}], "nextPageToken": None},
+    ]
+    sent: List[PreparedRequest] = []
+
+    def send(adapter: HTTPAdapter, request: PreparedRequest, **kwargs: Any) -> Response:
+        sent.append(request)
+        response = Response()
+        response.status_code = 200
+        response._content = json.dumps(pages[len(sent) - 1]).encode()
+        return response
+
+    with patch.object(HTTPAdapter, "send", new=send):
+        results = api_client.post_paged_iterator(
+            "items/search",
+            params=_PageParams(page_size=2),
+            payload=TestPayload(payload="query"),
+            result_type=TestPayload,
+        )
+        assert [result.payload for result in results] == ["a", "b", "c"]
+
+    assert [request.method for request in sent] == ["POST", "POST", "POST"]
+    assert [json.loads(request.body) for request in sent] == [{"payload": "query"}] * 3
+    assert [parse_qs(urlparse(request.url).query).get("pageToken") for request in sent] == [None, ["t1"], ["t2"]]
+    assert all(parse_qs(urlparse(request.url).query)["pageSize"] == ["2"] for request in sent)
