@@ -4,10 +4,22 @@ import numpy as np
 
 # Importing python implementations of functions that not have numpy implementation
 from .bitmask_operations import (
-    _rle_to_mask,
     _rle_to_string,
     _string_to_rle,
 )
+
+
+def _rle_to_mask(rle: List[int], size: int) -> bytes:
+    """Encord-compatible RLE to bitmask"""
+    if not rle:
+        return bytes(size)
+    values = np.arange(len(rle), dtype=np.uint8) & 1
+    res = np.repeat(values, rle)
+    if len(res) < size:
+        res = np.pad(res, (0, size - len(res)), mode="constant", constant_values=0)
+    elif len(res) > size:
+        res = res[:size]
+    return res.tobytes()
 
 
 def _mask_to_rle(mask: bytes) -> List[int]:
