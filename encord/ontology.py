@@ -17,7 +17,7 @@ from encord.http.v2.api_client import ApiClient
 from encord.http.v2.payloads import Page
 from encord.objects.ontology_structure import OntologyStructure
 from encord.orm.group import AddOntologyGroupsPayload, OntologyGroup, RemoveGroupsParams
-from encord.orm.ontology import CreateOrUpdateOntologyPayload
+from encord.orm.ontology import CreateOrUpdateOntologyPayload, OntologyVisibilityConditionsEnabledPayload
 from encord.orm.ontology import Ontology as OrmOntology
 from encord.utilities.hash_utilities import convert_to_uuid
 from encord.utilities.ontology_user import OntologyUserRole, OntologyWithUserRole
@@ -100,6 +100,27 @@ class Ontology:
                 params=None,
                 payload=payload,
             )
+
+    def set_visibility_conditions_enabled(self, enabled: bool) -> None:
+        """Switch the ontology's visibility conditions on or off.
+
+        **Early access:** part of the ontology visibility conditions beta; it may change before general availability.
+
+        While they are on, a top-level object or classification with visibility conditions shows in the label editor
+        only on items whose metadata meets them. Features without conditions show on every item either way. Set the
+        conditions themselves with :meth:`encord.objects.OntologyStructure.set_visibility_conditions`, then
+        :meth:`save` the ontology.
+
+        Requires admin access to the ontology, and the ontology must belong to your organization.
+
+        Args:
+            enabled: ``True`` to apply the conditions, ``False`` to show every feature on every item.
+        """
+        self.api_client.put(
+            f"ontologies/{self.ontology_hash}/visibility-conditions/enabled",
+            params=None,
+            payload=OntologyVisibilityConditionsEnabledPayload(enabled=enabled),
+        )
 
     def list_groups(self) -> Iterable[OntologyGroup]:
         """List all groups that have access to a particular ontology."""

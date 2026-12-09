@@ -2781,7 +2781,7 @@ class StorageItem:
     def patch_client_metadata(self, patch: Dict[str, Any]) -> None:
         """Change some of the item's client metadata keys, leaving all other keys as they are.
 
-        ``patch`` is applied as an [RFC 7396](https://www.rfc-editor.org/rfc/rfc7396) JSON merge patch:
+        ``patch`` is applied as an `RFC 7396 <https://www.rfc-editor.org/rfc/rfc7396>`_ JSON merge patch:
 
         - A key with a value adds the key, or replaces its current value.
         - A key with ``None`` removes the key.

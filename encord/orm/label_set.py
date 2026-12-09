@@ -14,16 +14,7 @@ from pydantic import SerializerFunctionWrapHandler, model_serializer
 
 from encord.exceptions import EncordException
 from encord.orm.analytics import CamelStrEnum
-from encord.orm.base_dto import BaseDTO, BaseDTOWithExtra, Field, RootModelDTO, dto_validator
-
-
-def _wire(name: str, **kwargs: Any) -> Any:
-    """A field whose wire name differs from its Python name. Constructors take the Python name.
-
-    ``Field(alias=...)`` is not used because the type checker then demands the wire name in every constructor call;
-    splitting the alias into its validation and serialization halves keeps the Python name as the constructor argument.
-    """
-    return Field(validation_alias=name, serialization_alias=name, **kwargs)
+from encord.orm.base_dto import BaseDTO, BaseDTOWithExtra, RootModelDTO, dto_validator, wire_field
 
 
 def _uses_a_filter_other_than_stages(selection: Any) -> bool:
@@ -131,7 +122,7 @@ class WorkflowStageSelection(BaseDTO):
     """
 
     tag: Literal["FILTERED"] = "FILTERED"
-    workflow_stage_ids: List[UUID] = _wire("filterGraphNodeUuid")
+    workflow_stage_ids: List[UUID] = wire_field("filterGraphNodeUuid")
 
     @dto_validator(mode="before")
     @classmethod
@@ -199,9 +190,9 @@ class ProjectSource(BaseDTO):
     """
 
     tag: Literal["PROJECT"] = "PROJECT"
-    project_id: UUID = _wire("projectUuid")
+    project_id: UUID = wire_field("projectUuid")
     branch_name: str = "main"
-    label_selection: LabelSelection = _wire("labelSelectionMode", default_factory=AllSelection)
+    label_selection: LabelSelection = wire_field("labelSelectionMode", default_factory=AllSelection)
 
 
 class StoredProjectSource(BaseDTO):
@@ -216,11 +207,11 @@ class StoredProjectSource(BaseDTO):
     """
 
     tag: Literal["PROJECT"] = "PROJECT"
-    id: UUID = _wire("uuid")
-    project_id: UUID = _wire("projectUuid")
+    id: UUID = wire_field("uuid")
+    project_id: UUID = wire_field("projectUuid")
     branch_name: str
     # No default: a list response omits the selection, and the property below refuses to report one it did not get.
-    label_selection_mode: Optional[StoredLabelSelection] = _wire("labelSelectionMode", default=None, repr=False)
+    label_selection_mode: Optional[StoredLabelSelection] = wire_field("labelSelectionMode", default=None, repr=False)
 
     @property
     def label_selection(self) -> StoredLabelSelection:
@@ -275,7 +266,7 @@ class LabelSet(BaseDTO):
         created_at: When the set was created.
     """
 
-    id: UUID = _wire("uuid")
+    id: UUID = wire_field("uuid")
     sources: List[StoredSource]
     name: str
     description: str
@@ -328,7 +319,7 @@ class SetLabelSelectionPayload(_SelectionPayload):
         label_selection: New selection; :class:`AllSelection` captures every label on the branch.
     """
 
-    label_selection: LabelSelection = _wire("labelSelectionMode")
+    label_selection: LabelSelection = wire_field("labelSelectionMode")
 
 
 class LabelSetPageParams(BaseDTO):
@@ -352,7 +343,7 @@ class ListLabelSetsParams(LabelSetPageParams):
         page_token: Token for the next page, from the previous page.
     """
 
-    project_id: Optional[UUID] = _wire("projectUuid", default=None)
+    project_id: Optional[UUID] = wire_field("projectUuid", default=None)
 
 
 class CapturedSource(BaseDTO):
@@ -367,10 +358,10 @@ class CapturedSource(BaseDTO):
     """
 
     tag: Literal["PROJECT"] = "PROJECT"
-    project_id: UUID = _wire("projectUuid")
+    project_id: UUID = wire_field("projectUuid")
     branch_name: str
-    ontology_id: UUID = _wire("ontologyUuid")
-    ontology_version_id: Optional[UUID] = _wire("ontologyVersionUuid", default=None)
+    ontology_id: UUID = wire_field("ontologyUuid")
+    ontology_version_id: Optional[UUID] = wire_field("ontologyVersionUuid", default=None)
 
 
 StoredCapturedSource = Union[CapturedSource, UnknownSource]
@@ -406,8 +397,8 @@ class LabelSetVersion(BaseDTO):
         label_count: How many labels the version holds. Set once the version is READY.
     """
 
-    id: UUID = _wire("uuid")
-    label_set_id: UUID = _wire("labelSetUuid")
+    id: UUID = wire_field("uuid")
+    label_set_id: UUID = wire_field("labelSetUuid")
     sources: List[StoredCapturedSource]
     version_number: int
     name: str
@@ -428,9 +419,9 @@ class LabelSetVersionMember(BaseDTO):
         data_title: Title of the data unit.
     """
 
-    label_id: UUID = _wire("labelUuid")
+    label_id: UUID = wire_field("labelUuid")
     label_version: int
-    backing_item_id: UUID = _wire("backingItemUuid")
+    backing_item_id: UUID = wire_field("backingItemUuid")
     data_title: str
 
 
@@ -451,7 +442,7 @@ class LabelSetJob(BaseDTO):
         job_id: The job, to poll for its result.
     """
 
-    job_id: UUID = _wire("jobUuid")
+    job_id: UUID = wire_field("jobUuid")
 
 
 class LabelSetJobPending(BaseDTO):
@@ -491,7 +482,7 @@ class VersionJobDone(BaseDTO):
     """
 
     status: Literal[LabelSetJobStatus.DONE] = LabelSetJobStatus.DONE
-    version_id: UUID = _wire("versionUuid")
+    version_id: UUID = wire_field("versionUuid")
 
 
 class VersionJobFailed(BaseDTO):

@@ -13,7 +13,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Type
+from uuid import UUID
 
+from encord.objects._shared_class_link import add_shared_class_link, shared_class_id_from_dict
 from encord.objects.attributes import (
     Attribute,
     AttributeType,
@@ -36,6 +38,9 @@ class Object(OntologyElement):
     required: bool = False
     archived: bool = False
     attributes: List[Attribute] = field(default_factory=list)
+    shared_class_id: Optional[UUID] = None
+    """The shared class this object comes from, or ``None`` if it belongs to this ontology only.
+    See :meth:`encord.objects.ontology_structure.OntologyStructure.add_shared_class`."""
 
     @property
     def title(self) -> str:
@@ -88,6 +93,7 @@ class Object(OntologyElement):
             attributes=attributes_ret,
             required=bool(d.get("required", False)),
             archived=bool(d.get("archived", False)),
+            shared_class_id=shared_class_id_from_dict(d),
         )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -107,6 +113,7 @@ class Object(OntologyElement):
         }
         if attributes_list := attributes_to_list_dict(self.attributes):
             ret["attributes"] = attributes_list
+        add_shared_class_link(ret, self.shared_class_id)
 
         return ret
 

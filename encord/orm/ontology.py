@@ -97,6 +97,10 @@ class Ontology(dict, Formatter):
         )
 
 
+class OntologyVisibilityConditionsEnabledPayload(BaseDTO):
+    enabled: bool
+
+
 class CreateOrUpdateOntologyPayload(BaseDTO):
     title: str
     description: str

@@ -484,7 +484,7 @@ class Dataset:
         """Append data hosted on a private cloud to an existing dataset.
 
         For a more complete example of safe uploads, please follow the guide found in our docs under
-        :ref:`https://python.docs.encord.com/tutorials/datasets.html#adding-data-from-a-private-cloud`
+        `documentation on registering cloud data <https://docs.encord.com/sdk-documentation/index-sdk/sdk-upload-data#register-cloud-data>`_
 
         Args:
             integration_id: The `EntityId` of the cloud integration you wish to use.

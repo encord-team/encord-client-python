@@ -55,10 +55,12 @@ from encord.label_set import LabelSet
 from encord.metadata_schema import MetadataSchema
 from encord.ml_models_client import MlModelsClient
 from encord.objects import OntologyStructure
+from encord.objects.classification import Classification
 from encord.objects.common import (
     DeidentifyRedactTextMode,
     SaveDeidentifiedDicomCondition,
 )
+from encord.objects.ontology_object import Object
 from encord.ontology import Ontology
 from encord.orm.client_metadata_schema import ClientMetadataSchemaTypes
 from encord.orm.cloud_integration import CloudIntegration, GetCloudIntegrationsParams, GetCloudIntegrationsResponse
@@ -111,6 +113,7 @@ from encord.orm.project import (
 )
 from encord.orm.project import Project as OrmProject
 from encord.orm.project_with_user_role import ProjectWithUserRole
+from encord.orm.shared_class import SharedClassType
 from encord.orm.storage import (
     ClientMetadataPatchJobResult,
     ClientMetadataPatchResult,
@@ -125,6 +128,7 @@ from encord.orm.storage import (
 from encord.orm.storage import StorageItem as OrmStorageItem
 from encord.project import Project, _load_project
 from encord.project_copy import ProjectCopyJob
+from encord.shared_class import SharedClass
 from encord.storage import (
     ClientMetadataPatchByUrlResult,
     ClientMetadataPatchJobs,
@@ -2214,6 +2218,91 @@ class EncordUserClient:
         if isinstance(project_id, str):
             project_id = UUID(project_id)
         return LabelSet._list_label_sets(self._api_client, project_id=project_id, page_size=page_size)
+
+    def create_shared_class(
+        self, definition: Union[Object, Classification], *, description: Optional[str] = None
+    ) -> SharedClass:
+        """Create a shared class: an object or classification defined once and reused across ontologies.
+
+        Build the definition with the usual ontology builders, then pass it here. The shared class takes its name,
+        shape, color, attributes and ``required`` flag from the definition.
+
+        Example:
+            ```python
+            draft = OntologyStructure()
+            car = draft.add_object("Car", Shape.BOUNDING_BOX)
+            car.add_attribute(TextAttribute, "Make")
+            shared_car = user_client.create_shared_class(car, description="Any passenger car")
+            ```
+
+        Args:
+            definition: A new object or classification. A classification needs its attribute.
+            description: A description of the shared class.
+
+        Returns:
+            SharedClass: The created shared class. See :class:`encord.shared_class.SharedClass`.
+
+        Raises:
+            ValueError: ``definition`` is already a shared class, or is a classification without an attribute.
+            :class:`encord.exceptions.ResourceExistsError`: Another shared class already uses the definition's
+                ``feature_node_hash``. This happens when the definition was copied from an ontology that already uses
+                that shared class, or was passed here before. Build a fresh definition instead.
+            :class:`encord.exceptions.InvalidArgumentsError`: The platform rejected the definition, for example
+                because a ``feature_node_hash`` appears twice inside it.
+            :class:`encord.exceptions.AuthorisationError`: You cannot manage your organization's ontologies.
+        """
+        return SharedClass._create_shared_class(self._api_client, definition, description)
+
+    def get_shared_class(self, shared_class_id: Union[str, UUID]) -> SharedClass:
+        """Get a shared class, archived or not.
+
+        Args:
+            shared_class_id: The shared class.
+
+        Returns:
+            SharedClass: The shared class. See :class:`encord.shared_class.SharedClass`.
+
+        Raises:
+            ValueError: ``shared_class_id`` is a badly formed UUID.
+            :class:`encord.exceptions.ResourceNotFoundError`: No shared class with this ID exists in your
+                organization.
+            :class:`encord.exceptions.AuthorisationError`: You can neither create ontologies nor view all of your
+                organization's ontologies.
+        """
+        if isinstance(shared_class_id, str):
+            shared_class_id = UUID(shared_class_id)
+        return SharedClass._get_shared_class(self._api_client, shared_class_id)
+
+    def list_shared_classes(
+        self,
+        *,
+        search: Optional[str] = None,
+        feature_type: Optional[SharedClassType] = None,
+        include_archived: bool = False,
+        page_size: Optional[int] = None,
+    ) -> Iterator[SharedClass]:
+        """List your organization's shared classes, sorted by name.
+
+        Args:
+            search: Only classes whose name contains this text, ignoring case.
+            feature_type: Only objects, or only classifications.
+            include_archived: Include archived shared classes.
+            page_size: Number of classes per page. Default 100, maximum 100.
+
+        Returns:
+            Iterator[SharedClass]: The shared classes. See :class:`encord.shared_class.SharedClass`.
+
+        Raises:
+            :class:`encord.exceptions.AuthorisationError`: You can neither create ontologies nor view all of your
+                organization's ontologies.
+        """
+        return SharedClass._list_shared_classes(
+            self._api_client,
+            search=search,
+            feature_type=feature_type,
+            include_archived=include_archived,
+            page_size=page_size,
+        )
 
     def get_filter_preset(self, preset_uuid: Union[str, UUID]) -> FilterPreset:
         """Get a preset by its unique identifier (UUID).

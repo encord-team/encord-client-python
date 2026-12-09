@@ -458,7 +458,7 @@ class DataRow(dict, Formatter):
         returns whether this is an image sequence. Returns `None` for other data types.
 
         For more details refer to the
-        :ref:`documentation on image sequences <https://docs.encord.com/docs/annotate-supported-data#image-sequences>`
+        `documentation on image sequences <https://docs.encord.com/platform-documentation/General/general-supported-data#image-sequences>`_
         """
         return self["is_optimised_image_group"]
 

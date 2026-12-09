@@ -153,3 +153,31 @@ class AssignTaskPayload(BaseDTO):
 
 class ReleaseTasksPayload(BaseDTO):
     task_ids: list[UUID]
+
+
+class AssignTasksPayload(AssignTaskPayload):
+    task_ids: list[UUID]
+
+
+class TaskPriority(BaseDTO):
+    task_id: UUID
+    priority: float
+
+
+class SetTaskPrioritiesPayload(BaseDTO):
+    priorities: list[TaskPriority]
+
+
+class MoveTasksPayload(BaseDTO):
+    task_ids: list[UUID]
+    destination_stage_id: UUID
+    assignment: Optional[str] = None
+
+
+class MovedTask(BaseDTO):
+    source_task_id: UUID
+    new_task_id: UUID
+
+
+class MoveTasksResult(BaseDTO):
+    moved_tasks: list[MovedTask]

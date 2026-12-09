@@ -788,7 +788,7 @@ class LabelRowV2:
         :class:`encord.objects.ontology_labels_impl.LabelRowV2.workflow_graph_node` instead.
 
         For more details, see the
-        [workflow documentation](https://docs.encord.com/sdk-documentation/projects-sdk/sdk-workflows-stages).
+        `workflow documentation <https://docs.encord.com/sdk-documentation/projects-sdk/sdk-workflows-stages>`_.
 
         Returns:
             LabelStatus: The current labeling status.
@@ -812,7 +812,7 @@ class LabelRowV2:
         :class:`encord.objects.ontology_labels_impl.LabelRowV2.workflow_graph_node` instead.
 
         For more details, see the
-        [workflow documentation](https://docs.encord.com/sdk-documentation/projects-sdk/sdk-workflows-stages).
+        :ref:`workflow documentation <https://docs.encord.com/sdk-documentation/projects-sdk/sdk-workflows-stages>`.
 
         Returns:
             AnnotationTaskStatus: The current annotation task status.
@@ -2474,7 +2474,7 @@ class LabelRowV2:
         label row again with `project.list_label_rows_v2()`.
 
         For more details, see the
-        [workflow documentation](https://docs.encord.com/sdk-documentation/projects-sdk/sdk-workflows-stages).
+        :ref:`workflow documentation <https://docs.encord.com/sdk-documentation/projects-sdk/sdk-workflows-stages>`.
 
         Args:
             bundle: If not provided, the task is moved immediately. If provided, the operation is deferred and performed
@@ -2508,7 +2508,7 @@ class LabelRowV2:
         label row again with `project.list_label_rows_v2()`.
 
         For more details, see the
-        [workflow documentation](https://docs.encord.com/sdk-documentation/projects-sdk/sdk-workflows-stages).
+        :ref:`workflow documentation <https://docs.encord.com/sdk-documentation/projects-sdk/sdk-workflows-stages>`.
 
         Args:
             bundle: If not provided, the task is moved immediately. If provided, the operation is deferred and performed

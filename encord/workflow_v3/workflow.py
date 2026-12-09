@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Tuple, Type, T
 from uuid import UUID
 
 from encord.orm import workflow_v3 as dto
-from encord.workflow_v3 import _assignment_actions, _task_reads, settings
+from encord.workflow_v3 import _assignment_actions, _management_actions, _task_reads, settings
 from encord.workflow_v3._client import WorkflowClient
 from encord.workflow_v3.pathways import Pathway
 from encord.workflow_v3.stages import (
@@ -155,6 +155,55 @@ class Workflow:
         Leaves snapshots unchanged; sent requests are not automatically retried.
         """
         _assignment_actions.release_tasks(self._client, [task.id for task in tasks])
+
+    def assign_tasks(self, tasks: Sequence[ManualTask], *, assignee: str) -> None:
+        """Assign selected manual tasks to one eligible user by email.
+
+        Requires project management access. Replaces existing assignments.
+        If any task is unavailable or ineligible, none are assigned.
+
+        Raises:
+            ValueError: If the batch is empty.
+            StaleTaskError: If a task is no longer available to assign.
+        """
+        _assignment_actions.assign_tasks(self._client, [task.id for task in tasks], assignee=assignee)
+
+    def set_task_priorities(self, tasks: Sequence[Task], *, priority: float) -> None:
+        """Set the same priority, from 0 to 1, on all selected live tasks atomically.
+
+        Requires project management access.
+
+        Raises:
+            ValueError: If the batch is empty or the priority is outside the range or is NaN.
+            StaleTaskError: If a task is no longer live.
+        """
+        _management_actions.set_task_priorities(self._client, [task.id for task in tasks], priority=priority)
+
+    def move_tasks(
+        self,
+        tasks: Sequence[Task],
+        *,
+        destination_stage_id: Union[UUID, str],
+        assignee: Optional[str] = None,
+        unassigned: bool = False,
+    ) -> Dict[UUID, UUID]:
+        """Move tasks atomically and return each source task ID's new task ID.
+
+        The destination and optional assignment override apply to the whole
+        batch. See Task.move() for the assignment options. Requires project
+        management access.
+
+        Raises:
+            ValueError: If the batch is empty or the destination stage ID or assignment options are invalid.
+            StaleTaskError: If a task is no longer available to move.
+        """
+        return _management_actions.move_tasks(
+            self._client,
+            [task.id for task in tasks],
+            destination_stage_id=destination_stage_id,
+            assignee=assignee,
+            unassigned=unassigned,
+        )
 
     @overload
     def get_stage(

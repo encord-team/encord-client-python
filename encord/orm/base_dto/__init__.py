@@ -23,6 +23,15 @@ from encord.orm.base_dto.base_dto_interface import BaseDTOInterface as BaseDTOIn
 from encord.orm.base_dto.base_dto_interface import T
 
 
+def wire_field(name: str, **kwargs: Any) -> Any:
+    """A field whose wire name differs from its Python name. Constructors take the Python name.
+
+    ``Field(alias=...)`` is not used because the type checker then demands the wire name in every constructor call;
+    splitting the alias into its validation and serialization halves keeps the Python name as the constructor argument.
+    """
+    return Field(validation_alias=name, serialization_alias=name, **kwargs)
+
+
 class BaseDTO(BaseDTOInterface, BaseModel):
     model_config = ConfigDict(
         extra="ignore",

@@ -65,3 +65,22 @@ def release_tasks(client: WorkflowClient, task_ids: Sequence[UUID]) -> None:
             f"Cannot release tasks in project {client.project_id}: {exc.message}",
             context=exc.context,
         ) from exc
+
+
+def assign_tasks(client: WorkflowClient, task_ids: Sequence[UUID], *, assignee: str) -> None:
+    if not task_ids:
+        raise ValueError("Assign at least one task.")
+    try:
+        client.api_client.post(
+            f"projects/{client.project_id}/workflow-v3/tasks/assign",
+            params=None,
+            payload=dto.AssignTasksPayload(task_ids=list(task_ids), assignee=assignee),
+            result_type=None,
+            allow_none=True,
+            allow_retries=False,
+        )
+    except ResourceExistsError as exc:
+        raise StaleTaskError(
+            f"Cannot assign tasks in project {client.project_id}: {exc.message}",
+            context=exc.context,
+        ) from exc

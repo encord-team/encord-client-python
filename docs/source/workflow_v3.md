@@ -137,6 +137,40 @@ Check `result.task_submitted` before calling `task.submit()`. A decision can
 submit the task automatically. Review snapshots keep their original decisions,
 so fetch the reviews again after a change or a conflict.
 
+## Manage tasks
+
+Project managers can set priority on live tasks from `0` to `1`. The queue
+shows higher-priority tasks first by default. Use
+`task.set_priority(0.8)` for one task or
+`workflow.set_task_priorities(tasks, priority=0.8)` for a batch.
+Use `workflow.assign_tasks(manual_tasks, assignee="annotator@example.com")`
+to assign a batch of manual tasks to one eligible user.
+
+Move live tasks or tasks resting at a terminal stage using the destination
+stage ID. Start is reserved for data ingestion.
+
+```python
+review = workflow.get_stage(name="Review")
+new_task_id = task.move(destination_stage_id=review.id)
+```
+
+The destination's assignment rule applies by default. For a manual stage,
+supply `assignee` with an email address or use `unassigned=True`.
+For a batch, use `workflow.move_tasks(tasks, destination_stage_id=review.id)`.
+The result maps each original ID to its new ID at the requested stage.
+If you move to a router, that ID belongs to the completed router task.
+The work has already routed onward.
+If you plan to act on the new task, fetch it by ID first and check its status.
+It may still be entering the stage or have failed to enter.
+
+To complete work administratively, move it to a Complete stage. To reopen
+work at Complete, move it to a stage where work can resume, such as
+Annotation or Review.
+Use submission for work that should follow the stage's pathways and rules.
+
+Priority updates, moves, and bulk assignments require project management
+access and accept up to 500 tasks per request.
+
 ## Task batches and outcomes
 
 Use `stage.submit_tasks(prepared_tasks, pathway_name="Continue")` to submit
@@ -146,8 +180,8 @@ across stages in the same project. If any task fails, the whole batch is rejecte
 Empty batches raise `ValueError`; batches exceeding the server's size limit raise
 `InvalidArgumentsError`.
 
-Task actions return `None` and do not update the task objects you already have. Fetch
-the task again with `workflow.get_task(id=task.id)` to see its latest state.
+Task actions leave the task objects you already have unchanged. To see the latest
+state, use `workflow.get_task(id=task.id)` or pass the new ID after a move.
 
 If a task is no longer available for an action, you may receive `StaleTaskError`.
 Permission, validation, and not-found failures use the standard SDK exceptions.

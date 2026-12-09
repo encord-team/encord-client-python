@@ -111,6 +111,45 @@ class Task:
     assignment: Optional[Assignment]
     raw_stage_type: Optional[str] = None
 
+    def set_priority(self, priority: float) -> None:
+        """Set this live task's priority to a value from 0 to 1. Requires project management access.
+
+        Raises:
+            ValueError: If the priority is outside the range or is NaN.
+            StaleTaskError: If the task is no longer live.
+        """
+        from encord.workflow_v3._management_actions import set_task_priorities
+
+        set_task_priorities(self._client, [self.id], priority=priority)
+
+    def move(
+        self,
+        *,
+        destination_stage_id: Union[UUID, str],
+        assignee: Optional[str] = None,
+        unassigned: bool = False,
+    ) -> UUID:
+        """Move a live or resting task and return the ID of the new task at the requested stage.
+
+        The destination applies its assignment rules by default. At a manual
+        stage, pass an assignee email or set unassigned=True to override them.
+        A move to a router returns the completed router task's ID.
+        Requires project management access.
+
+        Raises:
+            ValueError: If the destination stage ID or assignment options are invalid.
+            StaleTaskError: If the task is no longer available to move.
+        """
+        from encord.workflow_v3._management_actions import move_tasks
+
+        return move_tasks(
+            self._client,
+            [self.id],
+            destination_stage_id=destination_stage_id,
+            assignee=assignee,
+            unassigned=unassigned,
+        )[self.id]
+
 
 @dataclass(frozen=True)
 class ExternalTask(Task):
