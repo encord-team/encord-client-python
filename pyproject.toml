@@ -28,7 +28,9 @@ dependencies = [
     "cryptography>=43.0.0",
     "tqdm>=4.32.1,<5.0.0",
     "pydantic>=2.5",
-    "orjson>=2",
+    # Trail of Bits' patched fork of orjson, which is unpatched upstream (CVE-2026-111182). It needs Python 3.10+;
+    # on 3.9 the SDK parses responses with the standard library instead (see encord/http/querier.py).
+    "meteorjson>=3.13.0,<4; python_version >= \"3.10\"",
     "typing_extensions>=4.0.0",
 ]
 
