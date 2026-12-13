@@ -62,7 +62,7 @@ class HtmlRange(BaseDTO):
         }
 
     def __hash__(self):
-        return f"{self.start.xpath}-{self.start.offset}-{self.end.xpath}-{self.end.offset}"
+        return hash((self.start.xpath, self.start.offset, self.end.xpath, self.end.offset))
 
     @classmethod
     def from_dict(cls, d: dict):
