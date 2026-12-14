@@ -1,7 +1,7 @@
 import pytest
 
 from encord.exceptions import EncordException
-from encord.orm.storage import DataUploadTimeSeries, TimeSeriesViewSettings
+from encord.orm.storage import CustomerProvidedTimeSeriesMetadata, DataUploadTimeSeries, TimeSeriesViewSettings
 from encord.storage import TimeSeriesLineChannelViewSettings, TimeSeriesPointsChannelViewSettings
 
 
@@ -56,3 +56,17 @@ def test_channel_limit_is_preserved():
     assert len(TimeSeriesViewSettings.from_dict({"channels": {str(i): {} for i in range(100)}}).channels) == 100
     with pytest.raises(EncordException, match="at most 100"):
         TimeSeriesViewSettings.from_dict({"channels": {str(i): {} for i in range(101)}})
+
+
+def test_time_series_metadata_serializes_under_its_camel_case_key():
+    upload = DataUploadTimeSeries(
+        object_url="https://proxy.example.com/runs/run-1.csv",
+        time_series_metadata=CustomerProvidedTimeSeriesMetadata(file_size=2048, mime_type="text/csv"),
+    )
+
+    assert upload.to_dict()["timeSeriesMetadata"] == {"fileSize": 2048, "mimeType": "text/csv"}
+    assert DataUploadTimeSeries.from_dict(upload.to_dict()) == upload
+
+
+def test_time_series_metadata_is_optional():
+    assert DataUploadTimeSeries(object_url="gs://bucket/series.csv").time_series_metadata is None

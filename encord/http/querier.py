@@ -1,10 +1,11 @@
 import dataclasses
 import functools
+import gzip
 import inspect
 import logging
 import re
 from contextlib import contextmanager
-from typing import Any, Dict, Generator, List, Optional, Sequence, Tuple, Type, TypeVar, Union
+from typing import Any, Dict, Generator, List, Mapping, Optional, Sequence, Set, Tuple, Type, TypeVar, Union
 
 import orjson
 import requests
@@ -34,6 +35,20 @@ from encord.orm.base_dto import BaseDTO
 from encord.orm.formatter import Formatter
 
 logger = logging.getLogger(__name__)
+
+# The server limits how far a large compressed body may inflate. Very repetitive JSON (bitmasks, say)
+# can compress past that, so a body this large that compresses more than this ratio is sent as plain
+# JSON, leaving a wide margin under the server's limit.
+_RATIO_CHECK_MIN_BODY_BYTES = 10 * 1024 * 1024
+_MAX_SAFE_COMPRESSION_RATIO = 50
+
+# The server's error message for a body over its compression ratio limit, as opposed to its size limit.
+_RATIO_CAP_REJECTION_PREFIX = "Request payload compression ratio exceeds"
+
+# Domains whose `/public` API has said, with `Accept-Encoding: gzip` on its latest response, that it
+# decompresses gzip request bodies. Kept for the life of the process, so only the first request to a
+# domain goes out uncompressed. See `_remember_gzip_request_support`.
+_domains_accepting_gzip_requests: Set[str] = set()
 
 
 class Querier:
@@ -224,12 +239,14 @@ class Querier:
         if enable_logging:
             logger.info("Request: %s", (request.data[:100] + "..") if len(request.data) > 100 else request.data)
 
-        req = requests.Request(
-            method=str(request.http_method),
-            url=self._config.endpoint,
-            headers=request.headers,
-            data=request.data,
-        ).prepare()
+        # The body was signed uncompressed when its headers were built, and the server verifies the
+        # signature after decompressing it, so compressing it here leaves the signature valid.
+        domain = _domain_from_endpoint(self._config.endpoint)
+        headers, data = self._encode_body(request, domain)
+
+        # Retries resend this prepared request's body as is, so a retry reuses the compressed bytes.
+        req = self._prepare(request, headers, data)
+        compressed = req.headers.get("Content-Encoding") == "gzip"
 
         context = self._exception_context(req)
 
@@ -241,14 +258,15 @@ class Querier:
             backoff_factor=req_settings.backoff_factor,
             connect_retries=req_settings.connection_retries,
         ) as session:
-            try:
-                # Session.send on a prepared request bypasses merge_environment_settings,
-                # so apply it ourselves — otherwise REQUESTS_CA_BUNDLE et al. are ignored.
-                # https://requests.readthedocs.io/en/latest/user/advanced/#prepared-requests
-                settings = session.merge_environment_settings(req.url, {}, None, None, None)
-                res = session.send(req, timeout=timeouts, **settings)
-            except Exception as e:
-                raise RequestException(f"Request session.send failed {req.method=} {req.url=}", context=context) from e
+            res = self._send(session, req, timeouts, domain, context)
+
+            if compressed and _is_ratio_cap_rejection(res):
+                # The check in `_encode_body` keeps this rare. The server refuses such a body before
+                # acting on the request, so sending it again is safe even for a call that is not
+                # idempotent. Once, as the signed plain JSON.
+                logger.info("Request body compressed too far for the server; resending it uncompressed")
+                req = self._prepare(request, request.headers, request.data)
+                res = self._send(session, req, timeouts, domain, context)
 
             # A few rejections reach us as a real HTTP status rather than through the legacy
             # "HTTP 200 with the actual status in the body" envelope, because they happen before
@@ -289,6 +307,58 @@ class Querier:
             check_error_response(response, context, extra_payload)
 
         return res_json.get("response"), context
+
+    def _prepare(
+        self, request: Request, headers: Optional[Dict[str, Any]], data: Union[str, bytes]
+    ) -> requests.PreparedRequest:
+        return requests.Request(
+            method=str(request.http_method),
+            url=self._config.endpoint,
+            headers=headers,
+            data=data,
+        ).prepare()
+
+    @staticmethod
+    def _send(
+        session: Session,
+        req: requests.PreparedRequest,
+        timeouts: Tuple[int, int],
+        domain: str,
+        context: RequestContext,
+    ) -> requests.Response:
+        try:
+            # Session.send on a prepared request bypasses merge_environment_settings,
+            # so apply it ourselves — otherwise REQUESTS_CA_BUNDLE et al. are ignored.
+            # https://requests.readthedocs.io/en/latest/user/advanced/#prepared-requests
+            settings = session.merge_environment_settings(req.url, {}, None, None, None)
+            res = session.send(req, timeout=timeouts, **settings)
+        except Exception as e:
+            raise RequestException(f"Request session.send failed {req.method=} {req.url=}", context=context) from e
+
+        _remember_gzip_request_support(domain, res)
+        return res
+
+    def _encode_body(self, request: Request, domain: str) -> Tuple[Optional[Dict[str, Any]], Union[str, bytes]]:
+        """The headers and body to send: gzip-compressed when worth it and the server accepts it, else as built."""
+        settings = self._config.requests_settings
+        if not settings.compress_request_bodies or domain not in _domains_accepting_gzip_requests:
+            return request.headers, request.data
+
+        body = request.data.encode("utf-8")
+        if len(body) <= settings.compression_threshold_bytes:
+            return request.headers, request.data
+
+        compressed = gzip.compress(body, compresslevel=settings.compression_level, mtime=0)
+        if len(body) > _RATIO_CHECK_MIN_BODY_BYTES and len(body) > _MAX_SAFE_COMPRESSION_RATIO * len(compressed):
+            logger.debug(
+                "Sending request body uncompressed: %d bytes compress to %d, past the accepted ratio",
+                len(body),
+                len(compressed),
+            )
+            return request.headers, request.data
+
+        logger.debug("Compressed request body from %d to %d bytes", len(body), len(compressed))
+        return {**(request.headers or {}), "Content-Encoding": "gzip"}, compressed
 
 
 @functools.lru_cache(maxsize=1)
@@ -339,6 +409,51 @@ def create_new_session(
 
 def _domain_from_endpoint(endpoint: str) -> str:
     return re.sub(r"(https?://[^/]+/).*", r"\1", endpoint)
+
+
+def _remember_gzip_request_support(domain: str, res: requests.Response) -> None:
+    """Record whether `domain` accepts gzip request bodies, from the `Accept-Encoding` header on `res`.
+
+    A server that accepts gzip request bodies sends `Accept-Encoding: gzip` on its `/public`
+    responses, error responses included. A response without it means the server does not accept
+    them, so stop compressing, unless it is a 5xx: those say nothing either way, so they never take
+    support away.
+    """
+    if _announces_gzip(res.headers):
+        _domains_accepting_gzip_requests.add(domain)
+    elif res.status_code < 500:
+        _domains_accepting_gzip_requests.discard(domain)
+
+
+def _announces_gzip(headers: Mapping[str, str]) -> bool:
+    """Whether an `Accept-Encoding` header (RFC 9110, section 12.5.3) accepts the gzip coding."""
+    for coding in headers.get("Accept-Encoding", "").split(","):
+        name, _, params = coding.partition(";")
+        if name.strip().lower() != "gzip":
+            continue
+
+        for param in params.split(";"):
+            key, _, value = param.partition("=")
+            if key.strip().lower() == "q":
+                try:
+                    return float(value.strip()) > 0
+                except ValueError:
+                    return False
+        return True
+
+    return False
+
+
+def _is_ratio_cap_rejection(res: requests.Response) -> bool:
+    """Whether `res` is the server's 413 for a gzip body over its compression ratio limit.
+
+    Only that one: any other 413, such as a body over the size limit, would be refused uncompressed
+    too.
+    """
+    if res.status_code != requests.codes.request_entity_too_large:  # pylint: disable=no-member
+        return False
+    message = _message_from_non_envelope_body(res)
+    return message is not None and message.startswith(_RATIO_CAP_REJECTION_PREFIX)
 
 
 def _message_from_non_envelope_body(res: requests.Response) -> Optional[str]:

@@ -241,7 +241,7 @@ def test_time_series_upload_serializes_with_dev_wire_type() -> None:
     )
 
 
-def test_upload_time_series_passes_placeholder_and_settings_to_cord_upload() -> None:
+def test_upload_time_series_passes_placeholder_settings_and_metadata_to_cord_upload() -> None:
     item_uuid = UUID("00000000-0000-0000-0000-000000000003")
     placeholder_uuid = UUID("00000000-0000-0000-0000-000000000002")
     captured: dict = {}
@@ -255,6 +255,8 @@ def test_upload_time_series_passes_placeholder_and_settings_to_cord_upload() -> 
             )
         }
     )
+
+    time_series_metadata = orm_storage.CustomerProvidedTimeSeriesMetadata(file_size=2048, mime_type="text/csv")
 
     storage_folder = StorageFolder.__new__(StorageFolder)
 
@@ -290,13 +292,17 @@ def test_upload_time_series_passes_placeholder_and_settings_to_cord_upload() -> 
             storage_folder.upload_time_series(
                 file_path="pump.csv",
                 settings=settings,
+                time_series_metadata=time_series_metadata,
             )
             == item_uuid
         )
     upload = captured["private_files"].time_series[0]
     assert upload.settings == settings
     assert upload.placeholder_item_uuid == placeholder_uuid
-    assert captured["private_files"].to_dict()["timeSeries"][0]["placeholderItemUuid"] == str(placeholder_uuid)
+    assert upload.time_series_metadata == time_series_metadata
+    serialized = captured["private_files"].to_dict()["timeSeries"][0]
+    assert serialized["placeholderItemUuid"] == str(placeholder_uuid)
+    assert serialized["timeSeriesMetadata"] == {"fileSize": 2048, "mimeType": "text/csv"}
 
 
 def test_time_series_settings_parse_from_storage_item_and_serialize_for_patch() -> None:

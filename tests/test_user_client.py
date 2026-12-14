@@ -5,12 +5,14 @@ from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pydantic import ValidationError
 
 import encord.exceptions
 from encord.configs import _ENCORD_SSH_KEY, _ENCORD_SSH_KEY_FILE
+from encord.http.querier import Querier
 from encord.http.v2.api_client import ApiClient
 from encord.http.v2.payloads import Page
-from encord.orm.project import CreateOrganisationTagPayload, OrganisationTag, ProjectTag
+from encord.orm.project import CreateOrganisationTagPayload, OrganisationTag, ProjectSettings, ProjectTag
 from encord.user_client import EncordUserClient
 from tests.conftest import PRIVATE_KEY_PEM
 
@@ -234,3 +236,36 @@ def test_delete_organisation_tag_requires_exactly_one_identifier(
 
     api_get.assert_not_called()
     api_delete.assert_not_called()
+
+
+@patch.object(Querier, "basic_setter")
+def test_create_project_without_settings_omits_settings_key(
+    basic_setter: MagicMock, user_client: EncordUserClient
+) -> None:
+    user_client.create_project("title", ["dataset-hash"])
+
+    assert "settings" not in basic_setter.call_args.kwargs["payload"]
+
+
+@patch.object(Querier, "basic_setter")
+def test_create_project_sends_settings_in_snake_case(basic_setter: MagicMock, user_client: EncordUserClient) -> None:
+    user_client.create_project("title", ["dataset-hash"], settings=ProjectSettings(hide_annotator_usernames=True))
+
+    assert basic_setter.call_args.kwargs["payload"]["settings"] == {"hide_annotator_usernames": True}
+
+
+@pytest.mark.parametrize(
+    "settings", [ProjectSettings(), ProjectSettings(hide_annotator_usernames=None)], ids=["unset", "explicit_none"]
+)
+@patch.object(Querier, "basic_setter")
+def test_create_project_with_no_settings_values_omits_settings_key(
+    basic_setter: MagicMock, settings: ProjectSettings, user_client: EncordUserClient
+) -> None:
+    user_client.create_project("title", ["dataset-hash"], settings=settings)
+
+    assert "settings" not in basic_setter.call_args.kwargs["payload"]
+
+
+def test_project_settings_rejects_unknown_settings() -> None:
+    with pytest.raises(ValidationError):
+        ProjectSettings.model_validate({"hide_annotator_username": True})

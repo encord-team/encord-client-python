@@ -107,6 +107,7 @@ from encord.orm.project import (
     OrganisationTag,
     ProjectDTO,
     ProjectFilterParams,
+    ProjectSettings,
     ProjectWorkflowSettings,
     ProjectWorkflowType,
     ReviewMode,
@@ -690,6 +691,7 @@ class EncordUserClient:
         ontology_hash: str = "",
         workflow_settings: ProjectWorkflowSettings = ManualReviewWorkflowSettings(),
         workflow_template_hash: Optional[str] = None,
+        settings: Optional[ProjectSettings] = None,
     ) -> str:
         """Creates a new Project and returns its uid ('project_hash')
 
@@ -700,11 +702,12 @@ class EncordUserClient:
             ontology_hash: the uid of an Ontology to be used. If omitted, a new empty Ontology will be created
             workflow_settings: selects and configures the type of the quality control Workflow to use, See :class:`encord.orm.project.ProjectWorkflowSettings` for details. If omitted, :class:`encord.orm.project.ManualReviewWorkflowSettings` is used.
             workflow_template_hash: Project is created using a Workflow based on the template provided. If omitted, the project will be created using the default standard workflow.
+            settings: the project settings to apply, see :class:`encord.orm.project.ProjectSettings` for details. If omitted, the project is created with the default settings.
 
         Returns:
             the uid of the Project.
         """
-        project = {
+        project: Dict[str, Any] = {
             "title": project_title,
             "description": project_description,
             "dataset_hashes": dataset_hashes,
@@ -718,6 +721,10 @@ class EncordUserClient:
 
         if workflow_template_hash is not None:
             project["workflow_template_id"] = workflow_template_hash
+
+        settings_payload = settings.model_dump(exclude_none=True) if settings is not None else {}
+        if settings_payload:
+            project["settings"] = settings_payload
 
         return self._querier.basic_setter(OrmProject, uid=None, payload=project)
 

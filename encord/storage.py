@@ -878,6 +878,7 @@ class StorageFolder:
         client_metadata: Optional[Dict[str, Any]] = None,
         cloud_upload_settings: CloudUploadSettings = CloudUploadSettings(),
         settings: Optional[TimeSeriesViewSettings] = None,
+        time_series_metadata: Optional[orm_storage.CustomerProvidedTimeSeriesMetadata] = None,
     ) -> UUID:
         """Upload a time-series file to an Encord storage folder.
 
@@ -887,9 +888,18 @@ class StorageFolder:
             client_metadata: Optional JSON-serializable metadata.
             cloud_upload_settings: Retry settings for the file upload.
             settings: Optional initial channel visualization settings.
+            time_series_metadata: Optional media metadata for the time-series file. The Encord platform uses the
+                specified values instead of reading them from storage.
 
         Returns:
             UUID of the newly uploaded time-series item.
+
+        #### time_series_metadata
+
+        time_series_metadata for time-series files. The Encord platform uses the specified values instead of reading them from storage.
+
+        - file_size: int - Size of the time-series file in bytes.
+        - mime_type: str - MIME type of the time-series file (for example: `text/csv`).
         """
         upload_url_info = self._get_upload_signed_urls(
             item_type=StorageItemType.TIMESERIES, count=1, frames_subfolder_name=None
@@ -917,6 +927,7 @@ class StorageFolder:
                         title=title,
                         client_metadata=client_metadata or {},
                         settings=settings,
+                        time_series_metadata=time_series_metadata,
                     )
                 ]
             ),

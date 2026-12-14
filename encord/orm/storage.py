@@ -818,6 +818,17 @@ class CustomerProvidedTextMetadata(BaseDTO):
     """MIME type of the text file (for example: `application/json` or `text/plain…`)."""
 
 
+class CustomerProvidedTimeSeriesMetadata(BaseDTO):
+    """Media metadata for a time-series file. The Encord platform uses the specified values instead of reading them
+    from the storage location, so a file the platform cannot reach (for example, one behind an authenticating proxy)
+    can still be registered with its real size and type."""
+
+    file_size: int
+    """Size of the time-series file in bytes."""
+    mime_type: str
+    """MIME type of the time-series file (for example: `text/csv`)."""
+
+
 class CustomerProvidedPdfMetadata(BaseDTO):
     """Media metadata for a PDF file. The Encord platform uses the specified values instead of scanning the files."""
 
@@ -1064,6 +1075,8 @@ class DataUploadTimeSeries(BaseDTO):
     title: Optional[str] = None
     client_metadata: Dict = Field(default_factory=dict)
     settings: Optional[TimeSeriesViewSettings] = None
+    time_series_metadata: Optional[CustomerProvidedTimeSeriesMetadata] = None
+    """Optional media metadata of the time-series file. See :class:`CustomerProvidedTimeSeriesMetadata` for more details."""
     external_file_type: Literal["TIMESERIES"] = "TIMESERIES"
     placeholder_item_uuid: Optional[UUID] = None
     """For system use only."""

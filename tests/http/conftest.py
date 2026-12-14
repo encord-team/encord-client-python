@@ -71,6 +71,14 @@ def mock_http_client():
         yield client
 
 
+@dataclass
+class ReceivedRequest:
+    """A request as `QueuedResponseServer` received it off the socket."""
+
+    headers: Dict[str, str]
+    body: bytes
+
+
 class _QueuedResponseHandler(BaseHTTPRequestHandler):
     """Serves the next queued reply, whatever the method or path."""
 
@@ -91,10 +99,10 @@ class _QueuedResponseHandler(BaseHTTPRequestHandler):
 
     def _respond(self) -> None:
         content_length = int(self.headers.get("Content-Length") or 0)
-        if content_length:
-            self.rfile.read(content_length)  # drain, so the connection stays reusable
+        # Read the body even when unused, so the connection stays reusable.
+        body_received = self.rfile.read(content_length) if content_length else b""
 
-        canned = self.server.take_next_response(self.command)  # type: ignore[attr-defined]
+        canned = self.server.take_next_response(self.command, dict(self.headers), body_received)  # type: ignore[attr-defined]
         body = canned.content()
 
         self.send_response(canned.status_code)
@@ -115,8 +123,8 @@ class QueuedResponseServer(ThreadingHTTPServer):
     `MockHttpClient` stands in above urllib3, which takes the session's retry policy out of the
     picture — so it cannot observe retrying at all. Retries only happen over a socket, so a test
     that cares whether a request was retried has to make real ones. Every request is recorded on
-    `handled_methods`, which is what makes the number of attempts assertable; once the queue is
-    exhausted the last reply repeats.
+    `handled_methods`, which is what makes the number of attempts assertable, and with its headers
+    and body on `handled_requests`; once the queue is exhausted the last reply repeats.
 
     Keep `Retry-After` out of any reply that is meant to be retried: urllib3 honours it by
     sleeping for exactly that long, which would put real seconds into the suite.
@@ -126,14 +134,16 @@ class QueuedResponseServer(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), _QueuedResponseHandler)
         self._responses = list(responses) or [MockResponse()]
         self.handled_methods: List[str] = []
+        self.handled_requests: List[ReceivedRequest] = []
 
     @property
     def domain(self) -> str:
         host, port = self.server_address[0], self.server_address[1]
         return f"http://{host}:{port}"
 
-    def take_next_response(self, method: str) -> MockResponse:
+    def take_next_response(self, method: str, headers: Dict[str, str], body: bytes) -> MockResponse:
         self.handled_methods.append(method)
+        self.handled_requests.append(ReceivedRequest(headers=headers, body=body))
         return self._responses[min(len(self.handled_methods) - 1, len(self._responses) - 1)]
 
 

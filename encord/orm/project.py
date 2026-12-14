@@ -7,6 +7,8 @@ from enum import Enum, auto
 from typing import Any, Dict, List, Optional, Tuple, Union
 from uuid import UUID
 
+from pydantic import BaseModel, ConfigDict
+
 from encord.exceptions import WrongProjectTypeError
 from encord.orm import base_orm
 from encord.orm.analytics import CamelStrEnum
@@ -352,6 +354,17 @@ class BenchmarkQaWorkflowSettings:
     """
     For Benchmark QA projects, a list of project ids (project_hash-es)
         that contain the benchmark source data
+    """
+
+
+class ProjectSettings(BaseModel):
+    """Project settings to apply when creating a project."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    hide_annotator_usernames: Optional[bool] = None
+    """
+    Anonymize annotator identities during consensus review. If unset, annotator usernames are shown.
     """
 
 
