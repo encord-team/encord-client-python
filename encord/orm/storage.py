@@ -490,7 +490,7 @@ class GroupConditions(BaseDTO):
     required_members: Optional[List[str]] = None
     """Member keys that each need at least one matched file. Valid only when `members` is a dict."""
     allow_undersized_groups: bool = False
-    """If `True`, and your organisation has undersized groups enabled, groups below `min_group_size` are still
+    """If `True`, and your organization has undersized groups enabled, groups below `min_group_size` are still
     created. A data group never changes after it is created, so a later sync never regroups its members."""
 
 
@@ -1253,14 +1253,21 @@ class _QueryStorageItemsParams(BaseDTO):
     """The item fields to fill in, comma-separated: `clientMetadata` and `signedUrl`."""
 
 
+class _QueryFramesParams(BaseDTO):
+    """Query string of the public API's frame search."""
+
+    page_token: Optional[str] = None
+    page_size: Optional[int] = None
+
+
 class _CurationQueryPayload(BaseDTO):
-    """Body of the public API's item search and count."""
+    """Body of the public API's item and frame searches and counts."""
 
     # The query's own `to_dict`: a nested model would be serialised again, skipping it.
     query: Dict[str, Any]
 
 
-class _CountStorageItemsResponse(BaseDTO):
+class _CurationCountResponse(BaseDTO):
     count: int
 
 

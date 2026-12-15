@@ -27,7 +27,7 @@ from uuid import UUID
 import requests
 
 import encord.exceptions
-from encord.beta.curation_query import CurationQuery
+from encord.beta.curation_query import CurationFrame, CurationQuery
 from encord.client import EncordClient, EncordClientDataset, EncordClientProject
 from encord.client_metadata_schema import get_client_metadata_schema, set_client_metadata_schema_from_dict
 from encord.collection import Collection
@@ -122,8 +122,9 @@ from encord.orm.storage import (
     ListFoldersParams,
     ListItemsParams,
     StorageItemType,
-    _CountStorageItemsResponse,
+    _CurationCountResponse,
     _CurationQueryPayload,
+    _QueryFramesParams,
     _QueryStorageItemsParams,
 )
 from encord.orm.storage import StorageItem as OrmStorageItem
@@ -158,10 +159,19 @@ CVAT_LONG_POLLING_MAX_REQUEST_TIME_SECONDS = 60
 DICOM_DEID_LONG_POLLING_RESPONSE_RETRY_N = 3
 DICOM_DEID_LONG_POLLING_SLEEP_ON_FAILURE_SECONDS = 10
 DICOM_DEID_LONG_POLLING_MAX_REQUEST_TIME_SECONDS = 60
-# The search route answers 400 to a larger page.
-_QUERY_STORAGE_ITEMS_MAX_PAGE_SIZE = 1000
+# The search routes answer 400 to a larger page.
+_CURATION_SEARCH_MAX_PAGE_SIZE = 1000
 
 log = logging.getLogger(__name__)
+
+
+def _curation_search_page_size(query: CurationQuery, page_size: Optional[int]) -> Optional[int]:
+    """The page size to send with a Curation search: None for the route's default, and at most the route's limit."""
+    if query.rank_by is not None and page_size is not None:
+        raise ValueError("A query with rank_by returns its top_k results in one page, so it takes no page_size")
+    if page_size is not None and page_size < 1:
+        raise ValueError(f"page_size must be at least 1, got {page_size}")
+    return None if page_size is None else min(page_size, _CURATION_SEARCH_MAX_PAGE_SIZE)
 
 
 class EncordUserClient:
@@ -1652,18 +1662,14 @@ class EncordUserClient:
         Raises:
             ValueError: If ``page_size`` is below 1, or is given for a query with ``rank_by``.
         """
-        if query.rank_by is not None and page_size is not None:
-            raise ValueError("A query with rank_by returns its top_k items in one page, so it takes no page_size")
-        if page_size is not None and page_size < 1:
-            raise ValueError(f"page_size must be at least 1, got {page_size}")
-
+        sent_page_size = _curation_search_page_size(query, page_size)
         include = [
             field
             for field, wanted in (("clientMetadata", include_client_metadata), ("signedUrl", get_signed_urls))
             if wanted
         ]
         params = _QueryStorageItemsParams(
-            page_size=None if page_size is None else min(page_size, _QUERY_STORAGE_ITEMS_MAX_PAGE_SIZE),
+            page_size=sent_page_size,
             include=",".join(include) or None,
         )
         orm_items = self._api_client.post_paged_iterator(
@@ -1690,7 +1696,62 @@ class EncordUserClient:
             "curation/items/count",
             params=None,
             payload=_CurationQueryPayload(query=query.to_dict()),
-            result_type=_CountStorageItemsResponse,
+            result_type=_CurationCountResponse,
+        ).count
+
+    def query_frames(self, query: CurationQuery, *, page_size: Optional[int] = None) -> Iterator[CurationFrame]:
+        """Lists the frames that match a query, fetching a page at a time as you iterate.
+
+        **Early access:** part of the Curation beta; it may change before general availability.
+
+        A frame matches when it meets every ``F.frame`` condition and its file meets the other conditions. Only the
+        frames Index indexes can match, so files without frames, such as PDFs, are never listed. Frames of files deleted
+        since indexing, or that you can't read, are left out, so this can yield fewer frames than :meth:`count_frames`
+        reports for the same query.
+
+        Example:
+            >>> # The 100 frames most similar to a description, most similar first.
+            >>> from encord.beta.curation_query import CurationQuery, RankBy, Scope
+            >>> query = CurationQuery(scope=Scope.folder(folder_uuid), rank_by=RankBy.similar_to_text("a cyclist at night"))
+            >>> frames = list(user_client.query_frames(query))
+
+        Args:
+            query: The frames to list. See :class:`encord.beta.curation_query.CurationQuery`.
+            page_size: Frames per page, at least 1, or 100 if not given. Values above 1,000 are lowered to 1,000. A
+                query with ``rank_by`` returns its ``top_k`` frames in one page, so it takes no ``page_size``.
+
+        Returns:
+            Iterator[CurationFrame]: The matching frames.
+
+        Raises:
+            ValueError: If ``page_size`` is below 1, or is given for a query with ``rank_by``.
+        """
+        return self._api_client.post_paged_iterator(
+            "curation/frames/search",
+            params=_QueryFramesParams(page_size=_curation_search_page_size(query, page_size)),
+            payload=_CurationQueryPayload(query=query.to_dict()),
+            result_type=CurationFrame,
+        )
+
+    def count_frames(self, query: CurationQuery) -> int:
+        """Counts the frames that match a query. The count can be up to five minutes old.
+
+        **Early access:** part of the Curation beta; it may change before general availability.
+
+        The count includes frames of files deleted since indexing or that you can't read, which :meth:`query_frames`
+        filters out. It can therefore exceed the number of retrievable frames.
+
+        Args:
+            query: The frames to count. See :class:`encord.beta.curation_query.CurationQuery`.
+
+        Returns:
+            int: The number of matching frames.
+        """
+        return self._api_client.post(
+            "curation/frames/count",
+            params=None,
+            payload=_CurationQueryPayload(query=query.to_dict()),
+            result_type=_CurationCountResponse,
         ).count
 
     def list_storage_folders(

@@ -1,8 +1,8 @@
-"""Queries that describe a set of files in Curation.
+"""Queries for files and indexed frames in Curation.
 
 A query is a scope plus a list of conditions, all of which must hold. Build one with :class:`Scope` and
 :class:`F`, and rank a search's results by similarity with :class:`RankBy`. A query does nothing on its own: it's an
-input to the methods that search, count or link files.
+input to the methods that search or count files or frames, or link files.
 
 ```python
 from datetime import datetime, timedelta, timezone
@@ -27,7 +27,7 @@ jobs and report on them with :class:`QueryItemsJob`.
 
 from datetime import datetime
 from enum import auto
-from typing import TYPE_CHECKING, Any, List, Literal, Optional, Union
+from typing import TYPE_CHECKING, Any, ClassVar, List, Literal, Optional, Union
 from uuid import UUID
 
 from pydantic import BaseModel, Field, StrictFloat, StrictInt
@@ -38,9 +38,12 @@ from encord.orm.base_dto import BaseDTO, dto_validator
 from encord.orm.storage import StorageItemType
 
 if TYPE_CHECKING:
+    from pydantic import ConfigDict
+
     from encord.storage import StorageFolder, StorageItem
 
 __all__ = [
+    "CurationFrame",
     "CurationQuery",
     "DataTypeCondition",
     "F",
@@ -185,6 +188,21 @@ Filter = Annotated[
 ]
 
 
+class CurationFrame(BaseDTO):
+    """An immutable reference to a frame of a storage item, counting from 0.
+
+    Frames can be used in sets and as dictionary keys.
+
+    Only the frames Index indexes exist: an image's only frame is 0, the frames of an image group or image sequence are
+    its images in order, and a video's are a sample of its frames plus its keyframes.
+    """
+
+    model_config: ClassVar["ConfigDict"] = {**BaseDTO.model_config, "frozen": True}
+
+    item_uuid: UUID
+    frame: int
+
+
 _DEFAULT_TOP_K = 100
 
 
@@ -197,7 +215,7 @@ class SimilarToFilesRank(_QueryModel):
 
 
 class SimilarToTextRank(_QueryModel):
-    """Ranks files by similarity to a description. Create one with :meth:`RankBy.similar_to_text`."""
+    """Ranks files or frames by similarity to a description. Create one with :meth:`RankBy.similar_to_text`."""
 
     type: Literal["similarToText"] = "similarToText"
     text: str
@@ -208,13 +226,14 @@ Rank = Annotated[Union[SimilarToFilesRank, SimilarToTextRank], Field(discriminat
 
 
 class CurationQuery(BaseDTO, extra="forbid"):
-    """The files in `scope` that meet every condition in `filters`.
+    """Selects files or indexed frames within `scope`, depending on the method called.
 
-    A query can have at most 64 filters. With no filters, it matches every file.
+    All conditions in `filters` must hold. A query can have at most 64 filters. With no filters or `rank_by`,
+    every file or indexed frame in scope matches.
 
-    With `rank_by`, which needs premium access to Index, the query matches only its `top_k` most similar files, and
-    leaves out files without embeddings. :meth:`encord.user_client.EncordUserClient.query_storage_items` returns them
-    most similar first.
+    With `rank_by`, which needs premium access to Index, the query matches only its `top_k` most similar files or
+    frames, and leaves out those without embeddings. :meth:`encord.user_client.EncordUserClient.query_storage_items`
+    and :meth:`encord.user_client.EncordUserClient.query_frames` return them most similar first.
     """
 
     scope: FolderScope
@@ -245,7 +264,7 @@ class Scope:
 
 
 class RankBy:
-    """Creates the ranking of a :class:`CurationQuery`, by similarity on the files' embeddings.
+    """Creates the ranking of a :class:`CurationQuery`, by similarity on the embeddings of files or frames.
 
     The scope's top-level folder must be upgraded in Index to compute embeddings.
     """
@@ -255,7 +274,7 @@ class RankBy:
         files: List[Union["StorageItem", UUID, str]], top_k: int = _DEFAULT_TOP_K
     ) -> SimilarToFilesRank:
         """Ranks files by similarity to `files`, 1 to 100 files you can see, and leaves those files out. The query
-        matches the `top_k` most similar files, 1 to 1,000.
+        matches the `top_k` most similar files, 1 to 1,000. Only file searches, counts and links take it.
 
         Files without embeddings are ignored, so if none of `files` has one, the query matches no files.
         """
@@ -263,8 +282,8 @@ class RankBy:
 
     @staticmethod
     def similar_to_text(text: str, top_k: int = _DEFAULT_TOP_K) -> SimilarToTextRank:
-        """Ranks files by similarity to a description, such as "a dog on a beach", of at most 75 tokens. The query
-        matches the `top_k` most similar files, 1 to 1,000.
+        """Ranks files or frames by similarity to a description, such as "a dog on a beach", of at most 75 tokens. The
+        query matches the `top_k` most similar files or frames, 1 to 1,000.
 
         Searching, counting or linking raises :class:`encord.exceptions.InvalidArgumentsError` for longer text.
         """
@@ -460,7 +479,8 @@ class F:
       `uniqueness` and `diversity` run from 0 to 1 and need it to compute advanced quality metrics.
 
     A file matches the `F.frame` conditions when one of its frames meets all of them, and they need premium access to
-    Index. An image's only frame is the image itself, and files without frames, such as audio files, never match them.
+    Index. In :meth:`encord.user_client.EncordUserClient.query_frames`, a frame matches when it meets them all. An
+    image's only frame is the image itself, and files without frames, such as audio files, never match them.
 
     Lists must contain between 1 and 1,000 values. Conditions on one field combine, so `gte` and `lte` together give
     a range.

@@ -5,9 +5,9 @@ from uuid import UUID
 
 import pytest
 
-from encord.beta.curation_query import CurationQuery, F, RankBy, Scope
+from encord.beta.curation_query import CurationFrame, CurationQuery, F, RankBy, Scope
 from encord.orm.storage import StorageItem as OrmStorageItem
-from encord.orm.storage import StorageItemType, StorageLocationName, _CountStorageItemsResponse
+from encord.orm.storage import StorageItemType, StorageLocationName, _CurationCountResponse
 from encord.storage import StorageItem
 from encord.user_client import EncordUserClient
 
@@ -15,6 +15,7 @@ FOLDER_UUID = UUID("5f8364e8-8ccd-4f9f-9066-91e055da920d")
 ITEM_UUID = UUID("00000000-0000-0000-0000-000000000001")
 QUERY = CurationQuery(scope=Scope.folder(FOLDER_UUID), filters=[F.file_name.contains_text("cam")])
 RANKED_QUERY = CurationQuery(scope=Scope.folder(FOLDER_UUID), rank_by=RankBy.similar_to_text("a dog"))
+SEARCHES = ["query_storage_items", "query_frames"]
 
 
 def _user_client(api_client: Mock) -> EncordUserClient:
@@ -36,6 +37,21 @@ def test_query_storage_items_searches_with_the_query_and_returns_storage_items()
     assert call.kwargs["params"].to_dict() == {"include": "signedUrl"}
     assert call.kwargs["payload"].to_dict() == {"query": QUERY.to_dict()}
     assert call.kwargs["result_type"] is OrmStorageItem
+
+
+def test_query_frames_searches_with_the_query_and_returns_frames() -> None:
+    api_client = Mock()
+    frame = CurationFrame(item_uuid=ITEM_UUID, frame=25)
+    api_client.post_paged_iterator.return_value = iter([frame])
+
+    frames = list(_user_client(api_client).query_frames(QUERY, page_size=10))
+
+    assert frames == [frame]
+    call = api_client.post_paged_iterator.call_args
+    assert call.args == ("curation/frames/search",)
+    assert call.kwargs["params"].to_dict() == {"pageSize": 10}
+    assert call.kwargs["payload"].to_dict() == {"query": QUERY.to_dict()}
+    assert call.kwargs["result_type"] is CurationFrame
 
 
 @pytest.mark.parametrize(
@@ -102,51 +118,58 @@ def test_storage_item_without_requested_metadata_has_none() -> None:
     assert StorageItem(Mock(), orm_item).client_metadata is None
 
 
+@pytest.mark.parametrize("search", SEARCHES)
 @pytest.mark.parametrize(("page_size", "sent_page_size"), [(1, 1), (1000, 1000), (5000, 1000)])
-def test_query_storage_items_lowers_a_page_size_above_the_search_limit(page_size: int, sent_page_size: int) -> None:
+def test_search_lowers_a_page_size_above_the_search_limit(search: str, page_size: int, sent_page_size: int) -> None:
     api_client = Mock()
     api_client.post_paged_iterator.return_value = iter([])
 
-    _user_client(api_client).query_storage_items(QUERY, page_size=page_size)
+    getattr(_user_client(api_client), search)(QUERY, page_size=page_size)
 
     assert api_client.post_paged_iterator.call_args.kwargs["params"].page_size == sent_page_size
 
 
-def test_query_storage_items_rejects_a_page_size_below_1_when_called() -> None:
+@pytest.mark.parametrize("search", SEARCHES)
+def test_search_rejects_a_page_size_below_1_when_called(search: str) -> None:
     api_client = Mock()
 
     with pytest.raises(ValueError, match="page_size"):
-        _user_client(api_client).query_storage_items(QUERY, page_size=0)
+        getattr(_user_client(api_client), search)(QUERY, page_size=0)
 
     api_client.post_paged_iterator.assert_not_called()
 
 
-def test_query_storage_items_sends_no_page_size_for_a_ranked_query() -> None:
+@pytest.mark.parametrize("search", SEARCHES)
+def test_search_sends_no_page_size_for_a_ranked_query(search: str) -> None:
     api_client = Mock()
     api_client.post_paged_iterator.return_value = iter([])
 
-    _user_client(api_client).query_storage_items(RANKED_QUERY)
+    getattr(_user_client(api_client), search)(RANKED_QUERY)
 
     assert api_client.post_paged_iterator.call_args.kwargs["params"].page_size is None
 
 
-def test_query_storage_items_rejects_a_page_size_for_a_ranked_query() -> None:
+@pytest.mark.parametrize("search", SEARCHES)
+def test_search_rejects_a_page_size_for_a_ranked_query(search: str) -> None:
     api_client = Mock()
 
     with pytest.raises(ValueError, match="takes no page_size"):
-        _user_client(api_client).query_storage_items(RANKED_QUERY, page_size=10)
+        getattr(_user_client(api_client), search)(RANKED_QUERY, page_size=10)
 
     api_client.post_paged_iterator.assert_not_called()
 
 
-def test_count_storage_items_counts_with_the_query() -> None:
+@pytest.mark.parametrize(
+    ("count", "path"), [("count_storage_items", "curation/items/count"), ("count_frames", "curation/frames/count")]
+)
+def test_count_counts_with_the_query(count: str, path: str) -> None:
     api_client = Mock()
-    api_client.post.return_value = _CountStorageItemsResponse(count=8412)
+    api_client.post.return_value = _CurationCountResponse(count=8412)
 
-    assert _user_client(api_client).count_storage_items(QUERY) == 8412
+    assert getattr(_user_client(api_client), count)(QUERY) == 8412
 
     call = api_client.post.call_args
-    assert call.args == ("curation/items/count",)
+    assert call.args == (path,)
     assert call.kwargs["params"] is None
     assert call.kwargs["payload"].to_dict() == {"query": QUERY.to_dict()}
-    assert call.kwargs["result_type"] is _CountStorageItemsResponse
+    assert call.kwargs["result_type"] is _CurationCountResponse

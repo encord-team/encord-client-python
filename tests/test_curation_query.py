@@ -4,8 +4,9 @@ from unittest.mock import MagicMock
 from uuid import UUID
 
 import pytest
+from pydantic import ValidationError
 
-from encord.beta.curation_query import CurationQuery, F, Filter, Rank, RankBy, Scope
+from encord.beta.curation_query import CurationFrame, CurationQuery, F, Filter, Rank, RankBy, Scope
 from encord.exceptions import EncordException
 from encord.orm.storage import StorageItemType
 from encord.storage import StorageFolder, StorageItem
@@ -14,6 +15,25 @@ FOLDER_UUID = UUID("5f8364e8-8ccd-4f9f-9066-91e055da920d")
 ITEM_UUID = UUID("c1f0b9a4-0000-0000-0000-000000000001")
 WIRE_SCOPE = {"type": "folder", "folderUuid": str(FOLDER_UUID)}
 UPLOADED_AT = datetime(2026, 10, 18, 9, tzinfo=timezone(timedelta(hours=1)))
+
+
+def test_curation_frames_can_be_deduplicated_and_used_as_dictionary_keys() -> None:
+    frame = CurationFrame(item_uuid=ITEM_UUID, frame=25)
+    same_frame = CurationFrame.from_dict(frame.to_dict())
+    next_frame = CurationFrame(item_uuid=ITEM_UUID, frame=26)
+
+    assert len({frame, same_frame, next_frame}) == 2
+    assert {frame: "match"}[same_frame] == "match"
+
+
+def test_curation_frame_cannot_change_after_becoming_a_dictionary_key() -> None:
+    frame = CurationFrame(item_uuid=ITEM_UUID, frame=25)
+    matches = {frame: "match"}
+
+    with pytest.raises(ValidationError, match="frozen_instance"):
+        frame.frame = 26
+
+    assert matches[CurationFrame(item_uuid=ITEM_UUID, frame=25)] == "match"
 
 
 @pytest.mark.parametrize(

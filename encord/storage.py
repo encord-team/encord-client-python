@@ -807,7 +807,9 @@ class StorageFolder:
                 Custom metadata to associate with the audio. Must be JSON-serializable.
 
             audio_metadata (Optional[CustomerProvidedAudioMetadata]):
-                Optional media metadata describing the audio file. If provided, the Encord skips scanning the file to extract media metadata.
+                Optional media metadata describing the audio file. If provided, Encord uses the specified values
+                instead of scanning the file. The MIME type must still be a supported audio type. See
+                :class:`encord.orm.storage.CustomerProvidedAudioMetadata` for the fields.
 
             cloud_upload_settings (CloudUploadSettings):
                 Configuration for cloud upload behavior. Override default settings using this parameter.
@@ -818,18 +820,6 @@ class StorageFolder:
         Raises:
             AuthorizationError: If the user is not authorized to access the destination folder.
             EncordException: If the upload fails (for example due to an unsupported audio format).
-
-        #### audio_metadata
-
-        audio_metadata for audio files; if provided, frame synchronization checks are skipped.
-
-        - duration: float - Audio duration in seconds.
-        - file_size: int - Size of the audio file in bytes.
-        - mime_type: str - MIME type of the audio file (for example: `audio/mpeg` or `audio/wav`).
-        - sample_rate: int - Sample rate (int) in Hz.
-        - bit_depth: int - Size of each sample (int) in bits.
-        - codec: str - Codec (for example: mp3, pcm).
-        - num_channels: int - Number of channels.
         """
         upload_url_info = self._get_upload_signed_urls(
             item_type=StorageItemType.AUDIO, count=1, frames_subfolder_name=None
@@ -889,17 +879,11 @@ class StorageFolder:
             cloud_upload_settings: Retry settings for the file upload.
             settings: Optional initial channel visualization settings.
             time_series_metadata: Optional media metadata for the time-series file. The Encord platform uses the
-                specified values instead of reading them from storage.
+                specified values instead of reading them from storage. See
+                :class:`encord.orm.storage.CustomerProvidedTimeSeriesMetadata` for the fields.
 
         Returns:
             UUID of the newly uploaded time-series item.
-
-        #### time_series_metadata
-
-        time_series_metadata for time-series files. The Encord platform uses the specified values instead of reading them from storage.
-
-        - file_size: int - Size of the time-series file in bytes.
-        - mime_type: str - MIME type of the time-series file (for example: `text/csv`).
         """
         upload_url_info = self._get_upload_signed_urls(
             item_type=StorageItemType.TIMESERIES, count=1, frames_subfolder_name=None
@@ -952,6 +936,7 @@ class StorageFolder:
             title: The item title. If unspecified, the file name is used as the title.
             client_metadata: Optional custom metadata to be associated with the text file. Should be a dictionary that is JSON-serializable.
             text_metadata: Optional media metadata for a text file. The Encord platform uses the specified values instead of scanning the files.
+                See :class:`encord.orm.storage.CustomerProvidedTextMetadata` for the fields.
             cloud_upload_settings: Settings for uploading data into the cloud. Change this object to overwrite the default values.
 
         Returns:
@@ -959,14 +944,7 @@ class StorageFolder:
 
         Raises:
             AuthorizationError: If the user is not authorized to access the folder.
-            EncordException: If the audio could not be uploaded. For example, due to being in an unsupported format.
-
-        #### text_metadata
-
-        text_metadata for text files. The Encord platform uses the specified values instead of scanning the files.
-
-        - file_size: int - Size of the text file in bytes.
-        - mime_type: str - MIME type of the text file (for example: `application/json` or `text/plain`).
+            EncordException: If the text file could not be uploaded. For example, due to being in an unsupported format.
         """
 
         upload_url_info = self._get_upload_signed_urls(
@@ -1024,6 +1002,7 @@ class StorageFolder:
             title: The item title. If unspecified, the file name is used as the title.
             client_metadata: Optional custom metadata to be associated with the PDF file. Should be a dictionary that is JSON-serializable.
             pdf_metadata: Optional media metadata for a PDF file. The Encord platform uses the specified values instead of scanning the files.
+                See :class:`encord.orm.storage.CustomerProvidedPdfMetadata` for the fields.
             cloud_upload_settings: Settings for uploading data into the cloud. Change this object to overwrite the default values.
 
         Returns:
@@ -1032,13 +1011,6 @@ class StorageFolder:
         Raises:
             AuthorizationError: If the user is not authorized to access the folder.
             EncordException: If the document could not be uploaded. For example, due to being in an unsupported format.
-
-        #### pdf_metadata
-
-        pdf_metadata for PDF files. The Encord platform uses the specified values instead of scanning the files.
-
-        - file_size: int - Size of the PDF file in bytes.
-        - num_pages: int - Number of pages in the PDF file.
         """
         upload_url_info = self._get_upload_signed_urls(
             item_type=StorageItemType.PDF, count=1, frames_subfolder_name=None
