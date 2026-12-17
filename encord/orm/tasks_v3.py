@@ -117,6 +117,7 @@ class TaskDTO(BaseDTO):
     done_at: Optional[datetime] = None
     canceled_at: Optional[datetime] = Field(default=None, alias="cancelledAt")
     assignment: Optional[AssignmentDTO] = None
+    label_branch_name: Optional[str] = None
 
 
 class TasksQueryParams(BaseDTO):

@@ -395,10 +395,12 @@ class LabelRowV2:
         label_row_metadata: LabelRowMetadata,
         project_client: EncordClientProject,
         ontology: Ontology,
+        *,
+        _project_has_workflow_v3: bool = False,
     ) -> None:
         self._project_client = project_client
         self._ontology = ontology
-
+        self._project_has_workflow_v3 = _project_has_workflow_v3
         self._label_row_read_only_data: LabelRowV2.LabelRowReadOnlyData = self._parse_label_row_metadata(
             label_row_metadata
         )
@@ -794,8 +796,10 @@ class LabelRowV2:
             LabelStatus: The current labeling status.
 
         Raises:
-            WrongProjectTypeError: If used with a workflow project.
+            WrongProjectTypeError: If the project uses workflows, including Workflow V3.
+                On Workflow V3 projects, use the task's `status` instead.
         """
+        self._check_not_workflow_v3("label_status", "Use `status` on the task from `project.workflow_v3`.")
         if self.__is_tms2_project:
             raise WrongProjectTypeError(
                 '"label_status" property returns incorrect results for workflow-based projects.\
@@ -818,8 +822,10 @@ class LabelRowV2:
             AnnotationTaskStatus: The current annotation task status.
 
         Raises:
-            WrongProjectTypeError: If used with a workflow project.
+            WrongProjectTypeError: If the project uses workflows, including Workflow V3.
+                On Workflow V3 projects, use the task's `status` instead.
         """
+        self._check_not_workflow_v3("annotation_task_status", "Use `status` on the task from `project.workflow_v3`.")
         if self.__is_tms2_project:
             raise WrongProjectTypeError(
                 '"annotation_task_status" property returns incorrect results for workflow-based projects.\
@@ -993,15 +999,17 @@ class LabelRowV2:
     def task_uuid(self) -> Optional[UUID]:
         """Returns the UUID of the workflow task for this data unit.
 
-        Only works for workflow projects.
+        Only works for workflow projects. The task belongs to the data unit's current stage, so the UUID
+        changes when the data unit moves to another stage.
 
         Returns:
-            Optional[UUID]: The workflow task UUID, or `None` if not applicable.
+            Optional[UUID]: The workflow task UUID. On projects that use Workflow V3
+                (`project.has_workflow_v3`), `None` if the row has no task visible to you.
 
         Raises:
             WrongProjectTypeError: If used with a project that doesn't use workflows.
         """
-        if not self.__is_tms2_project:
+        if not self._project_has_workflow_v3 and not self.__is_tms2_project:
             raise WrongProjectTypeError('"task_uuid" property only works with workflow-based projects.')
 
         return self._label_row_read_only_data.task_uuid
@@ -1016,8 +1024,10 @@ class LabelRowV2:
             Optional[float]: The task priority, from 0.0 to 1.0, or `None` if not applicable.
 
         Raises:
-            WrongProjectTypeError: If used with a project that doesn't use workflows.
+            WrongProjectTypeError: If the project doesn't use workflows, or uses Workflow V3.
+                On Workflow V3 projects, use the task's `priority` instead.
         """
+        self._check_not_workflow_v3("priority", "Use `priority` on the task from `project.workflow_v3`.")
         if not self.__is_tms2_project:
             raise WrongProjectTypeError('"priority" property only works with workflow-based projects.')
 
@@ -1086,6 +1096,8 @@ class LabelRowV2:
         """Returns the email of the user assigned to the current annotation or review task.
 
         Only applies to workflow projects. This is `None` when the task is complete or nobody is assigned.
+        Always `None` on projects that use Workflow V3 (`project.has_workflow_v3`); use the task's
+        `assignment` instead.
 
         Returns:
             Optional[str]: The email of the assigned user, or `None`.
@@ -1095,6 +1107,8 @@ class LabelRowV2:
     @property
     def last_actioned_by_user_email(self) -> Optional[str]:
         """Returns the email of the user who last acted on the task for this data unit.
+
+        Always `None` on projects that use Workflow V3 (`project.has_workflow_v3`).
 
         Returns:
             Optional[str]: The email of the user who last acted on the task, or `None`.
@@ -2482,10 +2496,11 @@ class LabelRowV2:
 
         Raises:
             LabelRowError: If the label row is detached.
-            WrongProjectTypeError: If the project doesn't use workflows.
+            WrongProjectTypeError: If the project doesn't use workflows or uses Workflow V3.
             InvalidArgumentsError: If the first annotation stage of the workflow is a consensus stage.
         """
         self._check_not_detached("workflow_reopen")
+        self._check_not_workflow_v3("workflow_reopen")
         if self.label_hash is None:
             # Label has not yet moved from the initial state, nothing to do
             return
@@ -2516,9 +2531,10 @@ class LabelRowV2:
 
         Raises:
             LabelRowError: If `label_hash` is `None`, or if the label row is detached.
-            WrongProjectTypeError: If the project doesn't use workflows.
+            WrongProjectTypeError: If the project doesn't use workflows or uses Workflow V3.
         """
         self._check_not_detached("workflow_complete")
+        self._check_not_workflow_v3("workflow_complete")
         if self.label_hash is None:
             raise LabelRowError(
                 "For this operation you need to initialize labelling first. Call the .initialise_labels() "
@@ -2544,9 +2560,10 @@ class LabelRowV2:
 
         Raises:
             LabelRowError: If the label row is detached.
-            WrongProjectTypeError: If the project doesn't use workflows.
+            WrongProjectTypeError: If the project doesn't use workflows or uses Workflow V3.
         """
         self._check_not_detached("set_priority")
+        self._check_not_workflow_v3("set_priority")
         if not self.__is_tms2_project:
             raise WrongProjectTypeError("Setting priority only possible for workflow-based projects")
 
@@ -2603,6 +2620,7 @@ class LabelRowV2:
 
         self._apply_identity(**real_row._extract_identity())
         self._project_client = project._client  # type: ignore[assignment]
+        self._project_has_workflow_v3 = real_row._project_has_workflow_v3
         self._is_detached = False
 
     class FrameViewMetadata:
@@ -4452,6 +4470,10 @@ class LabelRowV2:
                 "Detached label rows are not connected to the Encord platform. "
                 "Use to_encord_dict() to export labels."
             )
+
+    def _check_not_workflow_v3(self, member: str, alternative: str = "") -> None:
+        if self._project_has_workflow_v3:
+            raise WrongProjectTypeError(f'"{member}" is not available for Workflow V3 projects. {alternative}'.rstrip())
 
     def _method_not_supported_for_range_data_type(self, range_only: bool = False):
         if self.data_type in (DataType.AUDIO, DataType.TIME_SERIES) and not range_only:

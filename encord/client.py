@@ -28,7 +28,7 @@ import uuid
 from datetime import datetime
 from math import ceil
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Tuple, Union, cast
+from typing import Dict, Iterable, Iterator, List, Optional, Tuple, Union, cast
 from uuid import UUID
 
 import requests
@@ -96,9 +96,12 @@ from encord.orm.label_row import (
     AnnotationTaskStatus,
     LabelRow,
     LabelRowMetadata,
+    LabelRowMetadataDTO,
     LabelRowMetadataWithClientMetadataSignedUrl,
     LabelValidationState,
+    ListProjectLabelRowsParams,
     ShadowDataState,
+    label_row_metadata_dto_to_label_row_metadata,
 )
 from encord.orm.labeling_algorithm import (
     LabelingAlgorithm,
@@ -148,6 +151,9 @@ LONG_POLLING_RESPONSE_RETRY_N = 3
 LONG_POLLING_SLEEP_ON_FAILURE_SECONDS = 10
 LONG_POLLING_MAX_REQUEST_TIME_SECONDS = 60
 LONG_POLLING_MAX_REQUEST_SINGLE_ITEM_TIME_SECONDS = 10
+
+# Bound the length of the GET URL for large data hash filters.
+_LABEL_ROW_DATA_HASH_BATCH_SIZE = 100
 
 # Link jobs support only SKIP and DUPLICATE.
 _LINK_QUERY_ITEMS_DUPLICATES_BEHAVIOR = {
@@ -1013,6 +1019,38 @@ class EncordClientProject(EncordClient):
             return self._resolve_client_metadata_signed_urls(rows)
 
         return self._querier.get_multiple(LabelRowMetadata, payload=payload, retryable=True)
+
+    def _list_label_rows_paginated(
+        self,
+        data_hashes: Optional[Union[List[str], List[UUID]]],
+        *,
+        branch_name: Optional[str],
+        include_workflow_graph_node: bool,
+        include_client_metadata: bool,
+        include_images_data: bool,
+    ) -> Iterator[LabelRowMetadata]:
+        batches: Iterable[Optional[List[str]]]
+        if data_hashes is None:
+            batches = (None,)
+        else:
+            data_uuids = list(dict.fromkeys(str(data_hash) for data_hash in data_hashes))
+            batches = (
+                data_uuids[offset : offset + _LABEL_ROW_DATA_HASH_BATCH_SIZE]
+                for offset in range(0, len(data_uuids), _LABEL_ROW_DATA_HASH_BATCH_SIZE)
+            )
+
+        for batch in batches:
+            for row in self._api_client.get_paged_iterator(
+                f"projects/{self.project_hash}/label-rows",
+                params=ListProjectLabelRowsParams(
+                    data_uuids=batch,
+                    label_branch=branch_name,
+                    include_workflow_graph_node=include_workflow_graph_node,
+                    include_client_metadata=include_client_metadata,
+                ),
+                result_type=LabelRowMetadataDTO,
+            ):
+                yield label_row_metadata_dto_to_label_row_metadata(row, include_images_data=include_images_data)
 
     def _resolve_client_metadata_signed_urls(
         self, rows: List[LabelRowMetadataWithClientMetadataSignedUrl]

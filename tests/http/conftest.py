@@ -1,12 +1,12 @@
 """Shared fixtures for the HTTP-layer tests."""
 
+import json
 import threading
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, List, Optional, Sequence
 from unittest.mock import patch
 
-import orjson
 import pytest
 import requests
 from requests.adapters import HTTPAdapter
@@ -28,7 +28,7 @@ class MockResponse:
     def content(self) -> bytes:
         if self.body is not None:
             return self.body
-        return orjson.dumps(self.json_body) if self.json_body is not None else b""
+        return json.dumps(self.json_body).encode() if self.json_body is not None else b""
 
 
 class MockHttpClient:

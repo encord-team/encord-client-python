@@ -434,12 +434,15 @@ class ProjectCollection:
         project_client: EncordClientProject,
         ontology: Ontology,
         orm_collection: OrmProjectCollection,
+        *,
+        _project_has_workflow_v3: bool = False,
     ):
         self._project_uuid = project_uuid
         self._client = project_client._api_client
         self._project_client = project_client
         self._ontology = ontology
         self._collection_instance = orm_collection
+        self._project_has_workflow_v3 = _project_has_workflow_v3
 
     @property
     def uuid(self) -> UUID:
@@ -510,6 +513,8 @@ class ProjectCollection:
         ontology: Ontology,
         project_uuid: UUID,
         collection_uuid: UUID,
+        *,
+        project_has_workflow_v3: bool,
     ) -> "ProjectCollection":
         params = GetProjectCollectionParams(uuids=[collection_uuid])
         orm_items = list(
@@ -525,6 +530,7 @@ class ProjectCollection:
                 project_client=project_client,
                 ontology=ontology,
                 orm_collection=orm_items[0],
+                _project_has_workflow_v3=project_has_workflow_v3,
             )
         raise AuthorisationError("No collection found")
 
@@ -535,6 +541,8 @@ class ProjectCollection:
         project_uuid: UUID,
         collection_uuids: Union[List[UUID], None],
         page_size: Optional[int] = None,
+        *,
+        project_has_workflow_v3: bool,
     ) -> Iterator["ProjectCollection"]:
         params = GetProjectCollectionParams(projectHash=project_uuid, uuids=collection_uuids, pageSize=page_size)
         paged_collections = project_client._api_client.get_paged_iterator(
@@ -548,6 +556,7 @@ class ProjectCollection:
                 project_client=project_client,
                 ontology=ontology,
                 orm_collection=collection,
+                _project_has_workflow_v3=project_has_workflow_v3,
             )
 
     @staticmethod
@@ -617,6 +626,7 @@ class ProjectCollection:
                     label_row_metadata_dto_to_label_row_metadata(item.label_row_metadata),
                     self._project_client,
                     self._ontology,
+                    _project_has_workflow_v3=self._project_has_workflow_v3,
                 ),
                 item.instances,
             )
@@ -647,6 +657,7 @@ class ProjectCollection:
                     label_row_metadata_dto_to_label_row_metadata(item.label_row_metadata),
                     self._project_client,
                     self._ontology,
+                    _project_has_workflow_v3=self._project_has_workflow_v3,
                 ),
                 item.instances,
             )

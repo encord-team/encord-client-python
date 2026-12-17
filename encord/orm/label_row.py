@@ -456,6 +456,23 @@ class WorkflowGraphNodeDTO(BaseDTO):
     title: str
 
 
+class ListProjectLabelRowsParams(BaseDTO):
+    data_uuids: Optional[List[str]] = None
+    label_branch: Optional[str] = None
+    include_workflow_graph_node: bool = True
+    include_client_metadata: bool = False
+    page_token: Optional[str] = None
+
+
+class _LabelRowImageMetadataDTO(BaseDTO):
+    image_hash: str = Field(alias="image_uuid")
+    index: int
+    title: str
+    width: int
+    height: int
+    file_type: str
+
+
 class LabelRowMetadataDTO(BaseDTO):
     """Contains helpful information about a label row."""
 
@@ -503,7 +520,8 @@ class LabelRowMetadataDTO(BaseDTO):
     priority: Optional[float] = None
     """Only available for not complete tasks"""
     client_metadata: Optional[Dict[str, Any]] = None
-    images_data: Optional[List[Any]] = None
+    images_data: Optional[List[_LabelRowImageMetadataDTO]] = None
+    spaces: Dict[str, Any] = Field(default_factory=dict)
     file_type: Optional[str] = None
     """Only available for certain read requests"""
     is_valid: bool = True
@@ -513,21 +531,14 @@ class LabelRowMetadataDTO(BaseDTO):
     last_actioned_by_user_email: Optional[str] = None
 
 
-def label_row_metadata_dto_to_label_row_metadata(label_row_metadata_dto: LabelRowMetadataDTO) -> LabelRowMetadata:
-    """Convert a :class:`LabelRowMetadataDTO` instance to a
-    :class:`LabelRowMetadata` dataclass.
-
-    This helper is useful when working with DTOs returned by the API
-    but you prefer the richer, formatter-enabled
-    :class:`LabelRowMetadata` representation in your application code.
+def label_row_metadata_dto_to_label_row_metadata(
+    label_row_metadata_dto: LabelRowMetadataDTO, *, include_images_data: bool = True
+) -> LabelRowMetadata:
+    """Convert V2 metadata to the SDK's label-row representation.
 
     Args:
-
-    label_row_metadata_dto: Metadata DTO returned from the API.
-
-    Returns:
-
-    LabelRowMetadata: Equivalent dataclass instance with the same fields populated.
+        label_row_metadata_dto: Metadata returned by the API.
+        include_images_data: Whether to retain image frame metadata.
     """
     return LabelRowMetadata(
         label_hash=label_row_metadata_dto.label_hash,
@@ -556,13 +567,16 @@ def label_row_metadata_dto_to_label_row_metadata(label_row_metadata_dto: LabelRo
         task_uuid=label_row_metadata_dto.task_uuid,
         priority=label_row_metadata_dto.priority,
         client_metadata=label_row_metadata_dto.client_metadata,
-        images_data=label_row_metadata_dto.images_data,
+        images_data=(
+            [image.to_dict(by_alias=False) for image in label_row_metadata_dto.images_data]
+            if include_images_data and label_row_metadata_dto.images_data is not None
+            else None
+        ),
         file_type=label_row_metadata_dto.file_type,
         is_valid=label_row_metadata_dto.is_valid,
         branch_name=label_row_metadata_dto.branch_name,
         backing_item_uuid=label_row_metadata_dto.backing_item_uuid,
         assigned_user_email=label_row_metadata_dto.assigned_user_email,
         last_actioned_by_user_email=label_row_metadata_dto.last_actioned_by_user_email,
-        # TODO: Do we need this in the DTO?
-        spaces={},
+        spaces=label_row_metadata_dto.spaces,
     )

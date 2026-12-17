@@ -188,9 +188,14 @@ def test_copy_labels_data_hashes_filter(list_rows_mock: MagicMock, api_post_mock
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("workflow_v3", [False, True], ids=["legacy", "workflow-v3"])
 @patch.object(ApiClient, "post")
 @patch.object(EncordClientProject, "list_label_rows")
-def test_copy_labels_label_hashes_filter(list_rows_mock: MagicMock, api_post_mock: MagicMock, project: Project):
+def test_copy_labels_label_hashes_filter(
+    list_rows_mock: MagicMock, api_post_mock: MagicMock, project: Project, workflow_v3: bool
+):
+    if workflow_v3:
+        project._workflow_v3 = MagicMock()
     list_rows_mock.return_value = _make_metadata([LABEL_ROW_METADATA_BLURB[0]])
     api_post_mock.return_value = _copy_result(1)
 
@@ -204,6 +209,7 @@ def test_copy_labels_label_hashes_filter(list_rows_mock: MagicMock, api_post_moc
     list_rows_mock.assert_called_once()
     call_kwargs = list_rows_mock.call_args.kwargs
     assert _LABEL_HASH_1 in [str(h) for h in (call_kwargs.get("label_hashes") or [])]
+    assert api_post_mock.call_args.kwargs["payload"].label_uuids == [_LABEL_HASH_1]
 
 
 # ---------------------------------------------------------------------------

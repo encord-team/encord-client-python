@@ -4,10 +4,10 @@ import gzip
 import inspect
 import logging
 import re
+import sys
 from contextlib import contextmanager
 from typing import Any, Dict, Generator, List, Mapping, Optional, Sequence, Set, Tuple, Type, TypeVar, Union
 
-import orjson
 import requests
 import requests.exceptions
 from requests import Session
@@ -33,6 +33,13 @@ from encord.http.request import Request, UIDType
 from encord.http.v2.error_utils import SERVICE_UNAVAILABLE_STATUSES
 from encord.orm.base_dto import BaseDTO
 from encord.orm.formatter import Formatter
+
+if sys.version_info >= (3, 10):
+    from meteorjson import loads as _loads_json
+else:
+    # meteorjson needs Python 3.10+. orjson has no fixed release, but the SDK only calls loads() on bytes
+    # from the API, which the memory-safety advisories do not reach, and the standard library is ~3x slower.
+    from orjson import loads as _loads_json
 
 logger = logging.getLogger(__name__)
 
@@ -296,7 +303,7 @@ class Querier:
                 raise ServiceUnavailableError(status_code=res.status_code, context=context)
 
             try:
-                res_json = orjson.loads(res.content)
+                res_json = _loads_json(res.content)
             except Exception as e:
                 raise RequestException(f"Error parsing JSON response: {res.text.strip()}", context=context) from e
 
@@ -464,7 +471,7 @@ def _message_from_non_envelope_body(res: requests.Response) -> Optional[str]:
     front of the API - has no message to give, hence the `None`.
     """
     try:
-        body = orjson.loads(res.content)
+        body = _loads_json(res.content)
     except Exception:
         return None
 

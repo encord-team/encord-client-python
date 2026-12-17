@@ -47,7 +47,7 @@ def test_task_iteration_fetches_pages_lazily_without_detail_requests_or_collapsi
     workflow_v3_payload: Dict[str, Any], task_payload: Dict[str, Any]
 ) -> None:
     workflow, api = _workflow(workflow_v3_payload)
-    later_visit = {**deepcopy(task_payload), "id": str(UUID(int=201))}
+    later_visit = {**deepcopy(task_payload), "id": str(UUID(int=201)), "labelBranchName": "encord-training/user-hash"}
     api.get.side_effect = [
         Page[dto.TaskDTO].from_dict({"results": [task_payload], "nextPageToken": "opaque"}),
         Page[dto.TaskDTO].from_dict({"results": [later_visit]}),
@@ -65,6 +65,8 @@ def test_task_iteration_fetches_pages_lazily_without_detail_requests_or_collapsi
     assert api.get.call_args.kwargs["params"].page_token == "opaque"
     assert list(iterator) == []
     assert first.id != second.id
+    assert first.label_branch_name is None
+    assert second.label_branch_name == "encord-training/user-hash"
     assert first.target.id == second.target.id
     assert isinstance(first.target, DataUnitTarget)
     assert first.target.data_hash == "data-hash"
@@ -161,7 +163,7 @@ def test_task_class_uses_the_recorded_visit_type_when_its_stage_is_absent_from_t
     workflow_v3_payload: Dict[str, Any], task_payload: Dict[str, Any], stage_type, task_class
 ) -> None:
     workflow, api = _workflow(workflow_v3_payload)
-    task_payload.update(stageType=stage_type, stageId=str(UUID(int=999)), status="done")
+    task_payload.update(stageType=stage_type, stageId=str(UUID(int=999)), status="done", labelBranchName="main")
     api.get.return_value = dto.TaskDTO.from_dict(task_payload)
 
     task = workflow.get_task(id=task_payload["id"])
@@ -170,6 +172,7 @@ def test_task_class_uses_the_recorded_visit_type_when_its_stage_is_absent_from_t
     assert task.stage_type is StageType(stage_type)
     assert task.raw_stage_type is None
     assert task.status is TaskStatus.DONE
+    assert task.label_branch_name == "main"
     assert api.get.call_count == 1
 
 

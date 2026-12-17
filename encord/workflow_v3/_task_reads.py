@@ -67,6 +67,7 @@ def _construct(client: WorkflowClient, record: dto.TaskDTO) -> tasks.Task:
         processing_at=record.processing_at,
         done_at=record.done_at,
         canceled_at=record.canceled_at,
+        label_branch_name=record.label_branch_name,
         raw_stage_type=record.stage_type if stage_type is StageType.UNKNOWN else None,
         assignment=None
         if assignment is None

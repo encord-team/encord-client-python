@@ -8,11 +8,13 @@ from encord.objects import LabelRowV2, Object
 from encord.objects.coordinates import BoundingBoxCoordinates
 from encord.objects.ontology_structure import OntologyStructure
 from encord.ontology import Ontology
+from encord.orm.label_row import LabelRowMetadata
 from encord.project import Project
 from tests.objects.common import BASE_LABEL_ROW_METADATA
 from tests.objects.data import video_with_classifications
 from tests.objects.data.data_1 import labels as BASE_LABEL_DICT
 from tests.objects.data.data_1 import ontology as BASE_ONTOLOGY_DICT
+from tests.test_data.label_rows_metadata_blurb import LABEL_ROW_METADATA_BLURB
 
 ontology_structure = OntologyStructure.from_dict(BASE_ONTOLOGY_DICT)
 EXPECTED_COCO_RESULT: Dict[str, Any] = {
@@ -308,3 +310,21 @@ def test_project_coco_export_preserves_classification_only_frames(
         assert output["annotations"][0]["image_id"] == 0
         assert output["annotations"][0]["attributes"]["encord_track_uuid"] == box.object_hash
     assert row.to_encord_dict() == compact
+
+
+def test_workflow_v3_coco_export_resolves_label_hashes_without_a_branch(project: Project) -> None:
+    project._workflow_v3 = Mock()
+    metadata = LabelRowMetadata.from_dict({**LABEL_ROW_METADATA_BLURB[0], "branch_name": "draft"})
+    label_hash = metadata.label_hash
+    assert label_hash is not None
+    with (
+        patch.object(project._client, "list_label_rows", return_value=[metadata]) as list_rows,
+        patch.object(LabelRowV2, "initialise_labels"),
+        patch.object(LabelRowV2, "to_encord_dict", return_value={"branch_name": "draft"}),
+        patch("encord.utilities.coco.exporter.CocoExporter") as exporter,
+    ):
+        project.export_coco_labels(label_hashes=[label_hash])
+
+    assert list_rows.call_args.kwargs["label_hashes"] == [label_hash]
+    assert list_rows.call_args.kwargs["branch_name"] is None
+    assert exporter.call_args.args[0] == [{"branch_name": "draft"}]

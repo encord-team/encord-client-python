@@ -91,6 +91,7 @@ class Assignment:
 class Task:
     """Read-only snapshot of one visit to a stage, identified separately from its target.
 
+    Use `label_branch_name` to load the task's labels when a branch is available.
     Actions leave this snapshot unchanged; use workflow.get_task() to refresh it.
     Sent mutations are not automatically retried. A lost response may leave the
     outcome uncertain; a stale-task error does not establish an earlier success.
@@ -110,6 +111,7 @@ class Task:
     canceled_at: Optional[datetime]
     assignment: Optional[Assignment]
     raw_stage_type: Optional[str] = None
+    label_branch_name: Optional[str] = None
 
     def set_priority(self, priority: float) -> None:
         """Set this live task's priority to a value from 0 to 1. Requires project management access.

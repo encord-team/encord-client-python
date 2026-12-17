@@ -79,6 +79,32 @@ Unknown and disabled accounts are skipped when filtering by email. If none
 of the emails resolve, the result is empty. Filtering for work assigned to a
 disabled account requires a known user ID passed in `assignee_ids`.
 
+### Load labels for a task
+
+For a whole data unit, use the task’s data hash and label branch to load its labels.
+The task reports `"main"` for the main branch and its own branch name for a
+training attempt.
+
+```python
+task = workflow.get_task(id=task_id)
+if isinstance(task.target, DataUnitTarget) and task.label_branch_name is not None:
+    rows = project.list_label_rows_v2(
+        data_hashes=[task.target.data_hash],
+        branch_name=task.label_branch_name,
+    )
+    row = next(row for row in rows if row.dataset_hash == task.target.dataset_hash)
+    row.initialise_labels()
+```
+
+When present, `row.workflow_graph_node` and `row.task_uuid` describe the current
+task on the listed branch. Set `include_workflow_graph_node=False` to omit both.
+Use `workflow.get_task(id=row.task_uuid)` to fetch the task. List the row
+again after the task moves to refresh the stage and task ID.
+
+List label rows by data hash and a single branch. The listing method does not
+accept label hashes on Workflow V3 projects. To find work by stage or
+status, start with `stage.get_tasks()` and use the tasks to load their labels.
+
 ## Annotation and Review work
 
 Annotation and Review tasks support assignment by email, release, and submission.

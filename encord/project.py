@@ -21,7 +21,7 @@ from encord.common.organisation_tags import resolve_organisation_tag_uuid
 from encord.common.utils import ensure_list, ensure_uuid_list
 from encord.configs import Config
 from encord.constants.string_constants import TYPE_PROJECT
-from encord.exceptions import WrongProjectTypeError
+from encord.exceptions import InvalidArgumentsError, WrongProjectTypeError
 from encord.filter_preset import ProjectFilterPreset
 from encord.http.bundle import Bundle
 from encord.http.querier import Querier
@@ -323,12 +323,17 @@ class Project:
     ) -> List[LabelRowV2]:
         """List label rows with various filtering options.
 
+        On Workflow V3 projects, list by data hashes and a single label branch.
+        Use the workflow's task methods to filter by stage or task status.
+
         Args:
             data_hashes: List of data hashes to filter by.
             label_hashes: List of label hashes to filter by.
             edited_before: Optionally filter to only rows last edited before the specified time.
             edited_after: Optionally filter to only rows last edited after the specified time.
             label_statuses: Optionally filter to only those label rows that have one of the specified :class:`encord.orm.label_row.AnnotationTaskStatus`es.
+                On Workflow V3 projects, a non-empty filter raises `WrongProjectTypeError`.
+                Use `project.workflow_v3` to filter tasks by status.
             shadow_data_state: Optionally filter by data type in Benchmark QA projects. See :class:`encord.orm.label_row.ShadowDataState`.
             data_title_eq: Optionally filter by exact title match.
             data_title_like: Optionally filter by fuzzy title match; SQL syntax.
@@ -346,7 +351,49 @@ class Project:
 
         Returns:
             A list of :class:`encord.objects.ontology_labels_impl.LabelRowV2` instances for all the matching label rows.
+
+        Raises:
+            InvalidArgumentsError: An option is unavailable on Workflow V3 projects.
         """
+        if self.has_workflow_v3:
+            if label_statuses:
+                raise WrongProjectTypeError(
+                    "label_statuses is unavailable on this project. Use project.workflow_v3 to filter tasks by status."
+                )
+
+            unsupported = [
+                name
+                for name, in_use in {
+                    "label_hashes": label_hashes is not None,
+                    "edited_before": edited_before is not None,
+                    "edited_after": edited_after is not None,
+                    "shadow_data_state": shadow_data_state is not None,
+                    "data_title_eq": data_title_eq is not None,
+                    "data_title_like": data_title_like is not None,
+                    "workflow_graph_node_title_eq": workflow_graph_node_title_eq is not None,
+                    "workflow_graph_node_title_like": workflow_graph_node_title_like is not None,
+                    "include_children": include_children,
+                    "include_all_label_branches": include_all_label_branches,
+                    "resolve_client_metadata_locally": resolve_client_metadata_locally and include_client_metadata,
+                }.items()
+                if in_use
+            ]
+            if unsupported:
+                message = f"Label row listing on Workflow V3 projects does not support {', '.join(unsupported)}."
+                if {"workflow_graph_node_title_eq", "workflow_graph_node_title_like"}.intersection(unsupported):
+                    message += " Select a stage with project.workflow_v3.get_stage() and use stage.get_tasks()."
+                raise InvalidArgumentsError(message)
+
+            return self._label_rows_from_metadata(
+                self._client._list_label_rows_paginated(
+                    data_hashes,
+                    branch_name=branch_name,
+                    include_workflow_graph_node=include_workflow_graph_node,
+                    include_client_metadata=include_client_metadata,
+                    include_images_data=include_images_data,
+                )
+            )
+
         # TODO: ED-2500 Remove completely once users have moved away from using this
         if include_children:
             warnings.warn(
@@ -375,10 +422,38 @@ class Project:
             branch_name=branch_name,
             client_metadata_as_signed_url=resolve_client_metadata_locally,
         )
-        label_rows = [
-            LabelRowV2(label_row_metadata, self._client, self._ontology) for label_row_metadata in label_row_metadatas
+        return self._label_rows_from_metadata(label_row_metadatas)
+
+    def _label_rows_from_metadata(self, metadata: Iterable[LabelRowMetadata]) -> List[LabelRowV2]:
+        return [
+            LabelRowV2(
+                label_row_metadata,
+                self._client,
+                self._ontology,
+                _project_has_workflow_v3=self.has_workflow_v3,
+            )
+            for label_row_metadata in metadata
         ]
-        return label_rows
+
+    def _list_label_rows_for_label_operation(
+        self,
+        *,
+        data_hashes: Optional[Union[List[str], List[UUID]]] = None,
+        label_hashes: Optional[Union[List[str], List[UUID]]],
+        branch_name: Optional[str],
+    ) -> List[LabelRowV2]:
+        # V1 can resolve label hashes across branches when no branch is specified.
+        if self.has_workflow_v3 and label_hashes is not None:
+            return self._label_rows_from_metadata(
+                self._client.list_label_rows(
+                    data_hashes=data_hashes,
+                    label_hashes=label_hashes,
+                    branch_name=branch_name,
+                    include_uninitialised_labels=True,
+                    include_workflow_graph_node=False,
+                )
+            )
+        return self.list_label_rows_v2(data_hashes=data_hashes, label_hashes=label_hashes, branch_name=branch_name)
 
     def list_branches(self) -> Iterator[str]:
         """List all distinct branch names for the project.
@@ -1346,7 +1421,7 @@ class Project:
         """
         from encord.utilities.coco.exporter import CocoExporter
 
-        label_rows = self.list_label_rows_v2(label_hashes=label_hashes, branch_name=branch_name)
+        label_rows = self._list_label_rows_for_label_operation(label_hashes=label_hashes, branch_name=branch_name)
         with self.create_bundle() as bundle:
             for row in label_rows:
                 row.initialise_labels(
@@ -1364,6 +1439,7 @@ class Project:
             ontology=self._ontology,
             project_uuid=self._project_instance.project_hash,
             collection_uuid=UUID(collection_uuid) if isinstance(collection_uuid, str) else collection_uuid,
+            project_has_workflow_v3=self.has_workflow_v3,
         )
 
     def list_collections(
@@ -1395,6 +1471,7 @@ class Project:
             project_uuid=self._project_instance.project_hash,
             collection_uuids=collections,
             page_size=page_size,
+            project_has_workflow_v3=self.has_workflow_v3,
         )
 
     def delete_collection(self, collection_uuid: Union[str, UUID]) -> None:
@@ -1551,7 +1628,7 @@ class Project:
             raise ValueError("source_branch and target_branch must be different.")
 
         # Resolve the matching set of label rows (metadata only — no annotation payload).
-        source_rows = self.list_label_rows_v2(
+        source_rows = self._list_label_rows_for_label_operation(
             data_hashes=data_hashes,
             label_hashes=label_hashes,
             branch_name=source_branch,
