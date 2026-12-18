@@ -27,7 +27,7 @@ from uuid import UUID
 import requests
 
 import encord.exceptions
-from encord.beta.curation_query import CurationFrame, CurationQuery
+from encord.beta.curation_query import CurationFields, CurationFrame, CurationQuery, FolderScope
 from encord.client import EncordClient, EncordClientDataset, EncordClientProject
 from encord.client_metadata_schema import get_client_metadata_schema, set_client_metadata_schema_from_dict
 from encord.collection import Collection
@@ -111,6 +111,8 @@ from encord.orm.project import (
     ProjectWorkflowSettings,
     ProjectWorkflowType,
     ReviewMode,
+    _CreateProjectV3Payload,
+    _CreateProjectV3Result,
 )
 from encord.orm.project import Project as OrmProject
 from encord.orm.project_with_user_role import ProjectWithUserRole
@@ -737,6 +739,43 @@ class EncordUserClient:
             project["settings"] = settings_payload
 
         return self._querier.basic_setter(OrmProject, uid=None, payload=project)
+
+    def create_project_v3(
+        self,
+        project_title: str,
+        dataset_hashes: Optional[Sequence[Union[str, UUID]]] = None,
+        project_description: str = "",
+        ontology_hash: Optional[Union[str, UUID]] = None,
+    ) -> str:
+        """Create a project with the default Workflow V3 workflow.
+
+        Workflow V3 project creation must be enabled for your workspace.
+
+        Args:
+            project_title: Title of the project.
+            dataset_hashes: Existing datasets to attach. Omit to create a project without data.
+            project_description: Description of the project.
+            ontology_hash: Existing ontology to use. Omit to create an empty ontology.
+
+        Returns:
+            The project ID. You can load the project with `get_project()` while
+            data from attached datasets enters the workflow in the background.
+        """
+        result = self._api_client.post(
+            "projects",
+            params=None,
+            payload=_CreateProjectV3Payload(
+                title=project_title,
+                description=project_description,
+                dataset_ids=[convert_to_uuid(dataset_hash) for dataset_hash in dataset_hashes]
+                if dataset_hashes is not None
+                else None,
+                ontology_id=convert_to_uuid(ontology_hash) if ontology_hash is not None else None,
+            ),
+            result_type=_CreateProjectV3Result,
+            allow_retries=False,
+        )
+        return str(result.project_id)
 
     @deprecated("0.1.98", ".get_dataset()")
     def get_dataset_client(
@@ -1753,6 +1792,32 @@ class EncordUserClient:
             payload=_CurationQueryPayload(query=query.to_dict()),
             result_type=_CurationCountResponse,
         ).count
+
+    def get_curation_fields(self, scope: FolderScope) -> CurationFields:
+        """Lists the metadata keys and custom embeddings available in a folder and its subfolders.
+
+        Needs premium access to Index.
+
+        **Early access:** part of the Curation beta; it may change before general availability.
+
+        `fields.custom_embeddings` and `fields.frame_custom_embeddings` list the custom embeddings you can rank files
+        and frames by, each with its required vector length. Newly uploaded metadata keys and embeddings can take a
+        few minutes to appear.
+
+        Example:
+            >>> from encord.beta.curation_query import Scope
+            >>> fields = user_client.get_curation_fields(Scope.folder(folder_uuid))
+            >>> print(fields)
+
+        Args:
+            scope: The scope of the queries. See :class:`encord.beta.curation_query.Scope`.
+
+        Returns:
+            CurationFields: The metadata keys and custom embeddings available in the scope.
+        """
+        return self._api_client.get(
+            f"curation/folders/{scope.folder_uuid}/fields", params=None, result_type=CurationFields
+        )
 
     def list_storage_folders(
         self,

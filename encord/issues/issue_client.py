@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 from enum import auto
 from typing import Iterable, List, Literal, Optional, Union
@@ -78,19 +79,28 @@ class _NewIssue(BaseDTO):
     anchor: _IssueAnchor
     comment: str
     issue_tags: List[str]
+    task_uuid: Optional[UUID] = None
 
 
 class _CreateIssuesPayload(BaseDTO):
     issues: List[_NewIssue]
+    label_branch_name: Optional[str] = None
 
 
 class GetIssuesParam(BaseDTO):
     data_unit_id: UUID
+    label_branch_name: Optional[str] = None
     page_token: Optional[str] = None
+
+
+class _DeleteIssuesScope(BaseDTO):
+    data_unit_id: UUID
+    label_branch_name: str
 
 
 class _DeleteIssuesBody(BaseDTO):
     issue_uuids: List[UUID]
+    scope: Optional[_DeleteIssuesScope] = None
 
 
 # Matches the back-end's per-request issue limit. Kept in sync manually; if the
@@ -186,9 +196,24 @@ class AnnotationIssue(_BaseIssue):
 Issue = Union[FileIssue, FrameIssue, CoordinateIssue, SceneCoordinateIssue, FrameRangeIssue, AnnotationIssue]
 
 
+@dataclass(frozen=True)
+class _WorkflowV3IssueContext:
+    task_uuid: UUID
+    label_branch_name: Optional[str]
+
+    def require_label_branch_name(self) -> str:
+        if self.label_branch_name is None:
+            raise ValueError("The backend must provide the task's label branch to access its issues.")
+        return self.label_branch_name
+
+
 class _IssueClient:
-    def __init__(self, api_client: ApiClient) -> None:
+    def __init__(self, api_client: ApiClient, workflow_v3: Optional[_WorkflowV3IssueContext]) -> None:
         self._api_client = api_client
+        self._workflow_v3 = workflow_v3
+
+    def _label_branch_for_request(self) -> Optional[str]:
+        return self._workflow_v3.require_label_branch_name() if self._workflow_v3 is not None else None
 
     def add_issue(self, project_uuid: UUID, anchor: _IssueAnchor, comment: str, issue_tags: List[str]) -> None:
         self._api_client.post(
@@ -200,42 +225,68 @@ class _IssueClient:
                         anchor=anchor,
                         comment=comment,
                         issue_tags=issue_tags,
+                        task_uuid=self._workflow_v3.task_uuid if self._workflow_v3 is not None else None,
                     )
-                ]
+                ],
+                label_branch_name=self._label_branch_for_request(),
             ),
             result_type=None,
+            allow_retries=self._workflow_v3 is None,
         )
 
     def get_issues(self, *, project_uuid: UUID, data_uuid: UUID) -> Iterable[Issue]:
         return self._api_client.get_paged_iterator(
             path=f"/projects/{project_uuid}/issues",
-            params=GetIssuesParam(data_unit_id=data_uuid),
+            params=GetIssuesParam(data_unit_id=data_uuid, label_branch_name=self._label_branch_for_request()),
+            # The page parser accepts a union, but the result_type annotation expects one type.
             result_type=Issue,  # type: ignore[arg-type]
-            # Issue is a Pydantic discriminated union; type checker doesn't recognize it as Type[T] but it works correctly at runtime
         )
 
-    def delete_issues(self, project_uuid: UUID, issue_uuids: List[UUID]) -> None:
+    def delete_issues(self, *, project_uuid: UUID, data_uuid: UUID, issue_uuids: List[UUID]) -> None:
         if not issue_uuids:
             return
 
-        for chunk_start in range(0, len(issue_uuids), _MAX_DELETE_BATCH):
-            chunk = issue_uuids[chunk_start : chunk_start + _MAX_DELETE_BATCH]
-            self._api_client.post(
-                path=f"/projects/{project_uuid}/issues/delete",
-                params=None,
-                payload=_DeleteIssuesBody(issue_uuids=chunk),
-                result_type=None,
+        if self._workflow_v3 is not None:
+            # The server must check the whole batch before deleting any scoped issue.
+            self._delete_issue_batch(
+                project_uuid,
+                issue_uuids,
+                scope=_DeleteIssuesScope(
+                    data_unit_id=data_uuid, label_branch_name=self._workflow_v3.require_label_branch_name()
+                ),
             )
+            return
+
+        for start in range(0, len(issue_uuids), _MAX_DELETE_BATCH):
+            self._delete_issue_batch(project_uuid, issue_uuids[start : start + _MAX_DELETE_BATCH])
+
+    def _delete_issue_batch(
+        self, project_uuid: UUID, issue_uuids: List[UUID], *, scope: Optional[_DeleteIssuesScope] = None
+    ) -> None:
+        self._api_client.post(
+            path=f"/projects/{project_uuid}/issues/delete",
+            params=None,
+            payload=_DeleteIssuesBody(issue_uuids=issue_uuids, scope=scope),
+            result_type=None,
+            allow_retries=self._workflow_v3 is None,
+        )
 
 
 class TaskIssues:
-    def __init__(self, api_client: ApiClient, project_uuid: UUID, data_uuid: UUID):
-        self._issue_client = _IssueClient(api_client=api_client)
+    def __init__(
+        self,
+        api_client: ApiClient,
+        project_uuid: UUID,
+        data_uuid: UUID,
+        *,
+        _workflow_v3: Optional[_WorkflowV3IssueContext] = None,
+    ) -> None:
+        self._issue_client = _IssueClient(api_client, _workflow_v3)
         self._project_uuid = project_uuid
         self._data_uuid = data_uuid
 
     def list(self) -> Iterable[Issue]:
-        """Lists all issues (comment threads) for this task.
+        """List issues on this task's data unit and label branch.
 
         Returns an iterator of issues anchored to different parts of the data unit:
         - FileIssue: Issues anchored to the entire data unit
@@ -248,7 +299,7 @@ class TaskIssues:
         Each issue includes comments, tags, and resolution history.
 
         Returns:
-            Iterable[Issue]: An iterator of Issue objects (discriminated union of all issue types).
+            Iterable[Issue]: An iterator of issue objects.
 
         Example:
             >>> for issue in task.issues.list():
@@ -433,19 +484,20 @@ class TaskIssues:
         )
 
     def delete(self, issues: List[Union[Issue, UUID]]) -> None:
-        """Deletes one or more issues from this task in a single request.
+        """Delete one or more issues.
 
         Accepts either `Issue` objects (as returned by `list()`) or raw UUIDs,
         mixed freely. Empty input is a no-op.
 
-        Permissions: project admins can delete any issue. Issue authors can
-        delete their own general issues, but annotation issues (label
-        rejections) can only be deleted by project admins.
+        Issues linked to a Workflow V3 label review cannot be deleted. Project
+        admins can delete other issues, and authors can delete their own general
+        issues. Only project admins can delete annotation issues.
 
-        The back-end validates the entire batch before deleting anything: if
-        any issue cannot be deleted (because the caller is not the author and
-        not a project admin, or the issue doesn't belong to this task's
-        project), the request raises and NO issues in the batch are deleted.
+        Workflow V3 sends one request. The server rejects batches over 1,000 IDs
+        and checks every issue's permissions, data unit, and branch before deleting
+        anything.
+
+        Legacy workflows send larger lists in batches of up to 1,000 IDs.
 
         Args:
             issues: A list of `Issue` objects or `UUID`s to delete.
@@ -461,4 +513,6 @@ class TaskIssues:
         if not issues:
             return
         issue_uuids: List[UUID] = [item if isinstance(item, UUID) else item.uuid for item in issues]
-        self._issue_client.delete_issues(project_uuid=self._project_uuid, issue_uuids=issue_uuids)
+        self._issue_client.delete_issues(
+            project_uuid=self._project_uuid, data_uuid=self._data_uuid, issue_uuids=issue_uuids
+        )

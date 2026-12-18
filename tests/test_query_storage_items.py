@@ -5,7 +5,16 @@ from uuid import UUID
 
 import pytest
 
-from encord.beta.curation_query import CurationFrame, CurationQuery, F, RankBy, Scope
+from encord.beta.curation_query import (
+    CurationEmbeddingField,
+    CurationFields,
+    CurationFrame,
+    CurationMetadataField,
+    CurationQuery,
+    F,
+    RankBy,
+    Scope,
+)
 from encord.orm.storage import StorageItem as OrmStorageItem
 from encord.orm.storage import StorageItemType, StorageLocationName, _CurationCountResponse
 from encord.storage import StorageItem
@@ -173,3 +182,28 @@ def test_count_counts_with_the_query(count: str, path: str) -> None:
     assert call.kwargs["params"] is None
     assert call.kwargs["payload"].to_dict() == {"query": QUERY.to_dict()}
     assert call.kwargs["result_type"] is _CurationCountResponse
+
+
+def test_get_curation_fields_reads_the_fields_of_the_scope_folder() -> None:
+    api_client = Mock()
+    api_client.get.side_effect = lambda path, params, result_type: result_type.from_dict(
+        {
+            "metadata": [{"key": "site", "type": "varchar"}],
+            "frameMetadata": [{"key": "weather", "type": "enum"}],
+            "customEmbeddings": [{"key": "clip-custom", "size": 512}, {"key": "dino", "size": 768}],
+            "frameCustomEmbeddings": [{"key": "dino", "size": 768}],
+        }
+    )
+
+    fields = _user_client(api_client).get_curation_fields(Scope.folder(FOLDER_UUID))
+
+    api_client.get.assert_called_once_with(
+        f"curation/folders/{FOLDER_UUID}/fields", params=None, result_type=CurationFields
+    )
+    assert fields.metadata == [CurationMetadataField(key="site", type="varchar")]
+    assert fields.frame_metadata == [CurationMetadataField(key="weather", type="enum")]
+    assert fields.custom_embeddings == [
+        CurationEmbeddingField(key="clip-custom", size=512),
+        CurationEmbeddingField(key="dino", size=768),
+    ]
+    assert fields.frame_custom_embeddings == [CurationEmbeddingField(key="dino", size=768)]

@@ -144,6 +144,14 @@ def test_query_round_trips_file_and_frame_conditions_together() -> None:
             {"type": "similarToFiles", "itemUuids": [str(ITEM_UUID)], "topK": 100},
         ),
         (RankBy.similar_to_text("a dog", top_k=1000), {"type": "similarToText", "text": "a dog", "topK": 1000}),
+        (
+            RankBy.similar_to_frames([CurationFrame(item_uuid=ITEM_UUID, frame=25)], top_k=10),
+            {"type": "similarToFrames", "frames": [{"itemUuid": str(ITEM_UUID), "frame": 25}], "topK": 10},
+        ),
+        (
+            RankBy.similar_to_vector([0.1, -0.2], embedding="dino", top_k=5),
+            {"type": "similarToVector", "vector": [0.1, -0.2], "embedding": "dino", "topK": 5},
+        ),
     ],
 )
 def test_ranked_query_round_trips_through_wire_format(rank_by: Rank, wire_rank_by: Dict[str, Any]) -> None:
@@ -152,6 +160,12 @@ def test_ranked_query_round_trips_through_wire_format(rank_by: Rank, wire_rank_b
 
     assert query.to_dict() == wire_query
     assert CurationQuery.from_dict(wire_query) == query
+
+
+@pytest.mark.parametrize("component", [True, "0.2", float("nan"), float("inf")])
+def test_similar_to_vector_rejects_invalid_components(component: Any) -> None:
+    with pytest.raises(ValidationError, match=r"vector\.1"):
+        RankBy.similar_to_vector([0.1, component], embedding="dino")
 
 
 @pytest.mark.parametrize(
@@ -185,6 +199,16 @@ def test_folder_scope_accepts_folder_or_uuid(folder: Any) -> None:
             id="unknown-condition-key",
         ),
         pytest.param({"scope": WIRE_SCOPE, "filters": [], "limit": 10}, id="unknown-query-key"),
+        pytest.param(
+            {
+                "scope": WIRE_SCOPE,
+                "rankBy": {
+                    "type": "similarToFrames",
+                    "frames": [{"itemUuid": str(ITEM_UUID), "frame": 25, "weight": 0.2}],
+                },
+            },
+            id="unknown-frame-reference-key",
+        ),
         pytest.param(
             {"scope": WIRE_SCOPE, "filters": [{"type": "metric", "key": "width", "operator": "gte", "value": 1}]},
             id="frame-metric-as-file-metric",

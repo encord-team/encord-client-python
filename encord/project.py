@@ -323,8 +323,8 @@ class Project:
     ) -> List[LabelRowV2]:
         """List label rows with various filtering options.
 
-        On Workflow V3 projects, list by data hashes and a single label branch.
-        Use the workflow's task methods to filter by stage or task status.
+        On Workflow V3 projects, list a single label branch and optionally filter by data hash,
+        data title, or label edit time. Use the workflow's task methods to filter by stage or task status.
 
         Args:
             data_hashes: List of data hashes to filter by.
@@ -365,11 +365,7 @@ class Project:
                 name
                 for name, in_use in {
                     "label_hashes": label_hashes is not None,
-                    "edited_before": edited_before is not None,
-                    "edited_after": edited_after is not None,
                     "shadow_data_state": shadow_data_state is not None,
-                    "data_title_eq": data_title_eq is not None,
-                    "data_title_like": data_title_like is not None,
                     "workflow_graph_node_title_eq": workflow_graph_node_title_eq is not None,
                     "workflow_graph_node_title_like": workflow_graph_node_title_like is not None,
                     "include_children": include_children,
@@ -391,6 +387,10 @@ class Project:
                     include_workflow_graph_node=include_workflow_graph_node,
                     include_client_metadata=include_client_metadata,
                     include_images_data=include_images_data,
+                    data_title_eq=data_title_eq,
+                    data_title_like=data_title_like,
+                    edited_after=edited_after,
+                    edited_before=edited_before,
                 )
             )
 

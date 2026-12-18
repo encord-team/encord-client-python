@@ -25,12 +25,13 @@ Methods that act on the files a query matches, such as :meth:`encord.dataset.Dat
 jobs and report on them with :class:`QueryItemsJob`.
 """
 
+from collections.abc import Mapping
 from datetime import datetime
 from enum import auto
 from typing import TYPE_CHECKING, Any, ClassVar, List, Literal, Optional, Union
 from uuid import UUID
 
-from pydantic import BaseModel, Field, StrictFloat, StrictInt
+from pydantic import AllowInfNan, BaseModel, BeforeValidator, Field, StrictFloat, StrictInt
 from typing_extensions import Annotated
 
 from encord.orm.analytics import CamelStrEnum
@@ -43,7 +44,10 @@ if TYPE_CHECKING:
     from encord.storage import StorageFolder, StorageItem
 
 __all__ = [
+    "CurationEmbeddingField",
+    "CurationFields",
     "CurationFrame",
+    "CurationMetadataField",
     "CurationQuery",
     "DataTypeCondition",
     "F",
@@ -65,7 +69,9 @@ __all__ = [
     "RankBy",
     "Scope",
     "SimilarToFilesRank",
+    "SimilarToFramesRank",
     "SimilarToTextRank",
+    "SimilarToVectorRank",
     "UploadedAtCondition",
 ]
 
@@ -203,26 +209,100 @@ class CurationFrame(BaseDTO):
     frame: int
 
 
+class CurationMetadataField(BaseDTO):
+    """A metadata key that queries can filter on, and its type in your organization's metadata schema."""
+
+    key: str
+    type: Literal["varchar", "text", "enum", "uuid", "number", "datetime", "boolean"]
+
+
+class CurationEmbeddingField(BaseDTO):
+    """A custom embedding that `RankBy.similar_to_vector` can rank by, and the vector length it requires."""
+
+    key: str
+    size: int
+
+
+class CurationFields(BaseDTO):
+    """The metadata keys and custom embeddings a query with a scope can use. Get it with
+    :meth:`encord.user_client.EncordUserClient.get_curation_fields`.
+
+    Not listed: the file name, data type, MIME type, upload time and file size, which every folder has, and frame
+    metrics, which depend on how the scope's top-level folder is upgraded in Index. See :class:`F`.
+
+    `F.collection.is_in` and `F.collection.not_in` accept file collections you can access in the scope's top-level
+    folder or globally. Use :meth:`encord.user_client.EncordUserClient.list_collections` with `top_level_folder_uuid`
+    to list that folder's collections. This listing excludes global collections. If you can list all folders,
+    calling `list_collections()` without arguments includes global collections.
+
+    `custom_embeddings` and `frame_custom_embeddings` cover custom embeddings only. You can rank by them with
+    `RankBy.similar_to_vector` whether or not the folder has Encord's default embeddings, which the other `RankBy`
+    methods use and which are not listed.
+    """
+
+    metadata: List[CurationMetadataField]
+    """Keys for `F.metadata`: those found in the scope's files that your metadata schema lets queries filter on."""
+    frame_metadata: List[CurationMetadataField]
+    """Keys for `F.frame.metadata`: those found in the scope's frames that your metadata schema lets queries filter
+    on. A key can be in both lists."""
+    custom_embeddings: List[CurationEmbeddingField]
+    """Custom embeddings for ranking files: those indexed on the scope's files that your metadata schema defines."""
+    frame_custom_embeddings: List[CurationEmbeddingField]
+    """Custom embeddings for ranking frames: those indexed on the scope's frames that your metadata schema defines.
+    A key can be in both lists."""
+
+
 _DEFAULT_TOP_K = 100
 
 
-class SimilarToFilesRank(_QueryModel):
+class _RankModel(_QueryModel):
+    """Base of the rankings, which limit the query to its `top_k` most similar files or frames."""
+
+    top_k: int = Field(_DEFAULT_TOP_K, alias="topK")
+
+
+class SimilarToFilesRank(_RankModel):
     """Ranks files by similarity to other files. Create one with :meth:`RankBy.similar_to_files`."""
 
     type: Literal["similarToFiles"] = "similarToFiles"
     item_uuids: List[UUID] = Field(alias="itemUuids")
-    top_k: int = Field(_DEFAULT_TOP_K, alias="topK")
 
 
-class SimilarToTextRank(_QueryModel):
+class SimilarToTextRank(_RankModel):
     """Ranks files or frames by similarity to a description. Create one with :meth:`RankBy.similar_to_text`."""
 
     type: Literal["similarToText"] = "similarToText"
     text: str
-    top_k: int = Field(_DEFAULT_TOP_K, alias="topK")
 
 
-Rank = Annotated[Union[SimilarToFilesRank, SimilarToTextRank], Field(discriminator="type")]
+def _check_frame_reference_keys(value: object) -> object:
+    # `CurationFrame` ignores keys it doesn't know, so that search results can gain fields. In a query, an unknown key
+    # is an error, as for `_QueryModel`.
+    if isinstance(value, Mapping):
+        for key in value:
+            if key not in ("itemUuid", "item_uuid", "frame"):
+                raise ValueError(f"Unknown frame reference key: {key!r}")
+    return value
+
+
+class SimilarToFramesRank(_RankModel):
+    """Ranks frames by similarity to other frames. Create one with :meth:`RankBy.similar_to_frames`."""
+
+    type: Literal["similarToFrames"] = "similarToFrames"
+    frames: List[Annotated[CurationFrame, BeforeValidator(_check_frame_reference_keys)]]
+
+
+class SimilarToVectorRank(_RankModel):
+    """Ranks files or frames by similarity to a vector. Create one with :meth:`RankBy.similar_to_vector`."""
+
+    type: Literal["similarToVector"] = "similarToVector"
+    vector: List[Annotated[StrictFloat, AllowInfNan(False)]]
+    embedding: str
+
+
+Rank = Annotated[
+    Union[SimilarToFilesRank, SimilarToTextRank, SimilarToFramesRank, SimilarToVectorRank], Field(discriminator="type")
+]
 
 
 class CurationQuery(BaseDTO, extra="forbid"):
@@ -266,7 +346,8 @@ class Scope:
 class RankBy:
     """Creates the ranking of a :class:`CurationQuery`, by similarity on the embeddings of files or frames.
 
-    The scope's top-level folder must be upgraded in Index to compute embeddings.
+    Ranking by files, frames or text uses Encord's embeddings, which the scope's top-level folder must be upgraded in
+    Index to compute. Ranking by a vector uses one of your own embeddings.
     """
 
     @staticmethod
@@ -288,6 +369,27 @@ class RankBy:
         Searching, counting or linking raises :class:`encord.exceptions.InvalidArgumentsError` for longer text.
         """
         return SimilarToTextRank(text=text, topK=top_k)
+
+    @staticmethod
+    def similar_to_frames(frames: List[CurationFrame], top_k: int = _DEFAULT_TOP_K) -> SimilarToFramesRank:
+        """Ranks frames by similarity to `frames`, 1 to 100 frames of files you can see, such as frames from
+        :meth:`encord.user_client.EncordUserClient.query_frames`, and leaves those frames out. The query matches the
+        `top_k` most similar frames, 1 to 1,000. Only frame searches and counts take it.
+
+        Frames are ranked by similarity to the average embedding of `frames`. Frames without embeddings, such as frames
+        Index doesn't index, are ignored, so if none of `frames` has one, the query matches no frames.
+        """
+        return SimilarToFramesRank(frames=frames, topK=top_k)
+
+    @staticmethod
+    def similar_to_vector(vector: List[float], embedding: str, top_k: int = _DEFAULT_TOP_K) -> SimilarToVectorRank:
+        """Ranks files or frames by similarity to `vector` on `embedding`, the key of an embedding in your
+        organization's metadata schema. The query matches the `top_k` most similar files or frames, 1 to 1,000.
+
+        `vector` must contain only finite numbers and match the embedding's size. Compute it with the same model and
+        normalization as the embeddings you uploaded.
+        """
+        return SimilarToVectorRank(vector=vector, embedding=embedding, topK=top_k)
 
 
 def _file_uuid(file: Union["StorageItem", UUID, str]) -> UUID:

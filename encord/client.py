@@ -1028,7 +1028,13 @@ class EncordClientProject(EncordClient):
         include_workflow_graph_node: bool,
         include_client_metadata: bool,
         include_images_data: bool,
+        data_title_eq: Optional[str],
+        data_title_like: Optional[str],
+        edited_after: Optional[Union[str, datetime]],
+        edited_before: Optional[Union[str, datetime]],
     ) -> Iterator[LabelRowMetadata]:
+        edited_after = optional_datetime_to_iso_str("edited_after", edited_after)
+        edited_before = optional_datetime_to_iso_str("edited_before", edited_before)
         batches: Iterable[Optional[List[str]]]
         if data_hashes is None:
             batches = (None,)
@@ -1047,6 +1053,10 @@ class EncordClientProject(EncordClient):
                     label_branch=branch_name,
                     include_workflow_graph_node=include_workflow_graph_node,
                     include_client_metadata=include_client_metadata,
+                    data_title_eq=data_title_eq,
+                    data_title_like=data_title_like,
+                    edited_after=edited_after,
+                    edited_before=edited_before,
                 ),
                 result_type=LabelRowMetadataDTO,
             ):

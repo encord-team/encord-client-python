@@ -10,9 +10,19 @@ represents one visit to a stage, and its **target** identifies the data being
 worked on. The same target can have several tasks, each with a different task ID.
 Typically, one is active and the others represent historical visits.
 
-## Find and process work
-
 Start with an authenticated [`user_client`](../../README.md#getting-started).
+
+## Create a project
+
+```python
+project_id = user_client.create_project_v3(project_title="Road scenes", dataset_hashes=[dataset_id])
+project = user_client.get_project(project_id)
+```
+
+Workflow V3 project creation must be enabled for your workspace.
+Omit `dataset_hashes` to start without data and `ontology_hash` to create an empty ontology.
+
+## Find and process work
 
 This example retrieves tasks from an External stage, runs your own processing function
 (`process_data`), and then submits them down a given pathway:
@@ -105,6 +115,9 @@ List label rows by data hash and a single branch. The listing method does not
 accept label hashes on Workflow V3 projects. To find work by stage or
 status, start with `stage.get_tasks()` and use the tasks to load their labels.
 
+Use `data_title_eq` for an exact title or `data_title_like` for a SQL `LIKE` pattern.
+`edited_after` and `edited_before` match saved labels on the selected branch.
+
 ## Annotation and Review work
 
 Annotation and Review tasks support assignment by email, release, and submission.
@@ -162,6 +175,25 @@ original location. For issue tags, use `tag.uuid` from `project.get_issue_tags()
 Check `result.task_submitted` before calling `task.submit()`. A decision can
 submit the task automatically. Review snapshots keep their original decisions,
 so fetch the reviews again after a change or a conflict.
+
+## Task issues
+
+For a task on a whole data unit or data group, use `task.issues` to list,
+create, and delete issues on the task's label branch, including consensus
+and training branches. Each issue stays visible on later tasks on the same
+data unit and branch.
+
+```python
+task.issues.add_file_issue("Check the labels near the start.", issue_tags=[])
+for issue in task.issues.list():
+    print(issue.uuid, issue.comments[0].content)
+```
+
+Use the other `add_*_issue()` methods to attach issues to frames, coordinates,
+or annotations.
+
+`task.issues.delete(issue_ids)` checks the task's data unit, branch, and
+delete permissions for every issue before deleting the batch.
 
 ## Manage tasks
 

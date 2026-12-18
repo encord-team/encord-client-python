@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlparse
 from uuid import UUID
@@ -209,6 +210,10 @@ def test_native_label_listing_preserves_filters_and_metadata_flags_across_v2_pag
         rows = project.list_label_rows_v2(
             data_hashes=data_uuids,
             branch_name="draft",
+            data_title_eq="Image 1",
+            data_title_like="Image %",
+            edited_after=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            edited_before="2026-02-01T00:00:00Z",
             include_workflow_graph_node=False,
             include_client_metadata=True,
         )
@@ -220,6 +225,10 @@ def test_native_label_listing_preserves_filters_and_metadata_flags_across_v2_pag
     query = parse_qs(first.query)
     assert query["dataUuids"] == data_uuids
     assert query["labelBranch"] == ["draft"]
+    assert query["dataTitleEq"] == ["Image 1"]
+    assert query["dataTitleLike"] == ["Image %"]
+    assert query["editedAfter"] == ["2026-01-01T00:00:00+00:00"]
+    assert query["editedBefore"] == ["2026-02-01T00:00:00+00:00"]
     assert query["includeWorkflowGraphNode"] == ["False"]
     assert query["includeClientMetadata"] == ["True"]
     assert parse_qs(second.query) == {**query, "pageToken": ["next"]}
@@ -273,11 +282,7 @@ def test_native_label_listing_preserves_image_group_frame_metadata_when_requeste
     ("option", "kwargs"),
     [
         ("label_hashes", {"label_hashes": [str(UUID(int=1))]}),
-        ("edited_before", {"edited_before": "2026-01-01T00:00:00Z"}),
-        ("edited_after", {"edited_after": "2026-01-01T00:00:00Z"}),
         ("shadow_data_state", {"shadow_data_state": ShadowDataState.SHADOW_DATA}),
-        ("data_title_eq", {"data_title_eq": "Image"}),
-        ("data_title_like", {"data_title_like": "Image%"}),
         (r"workflow_graph_node_title_eq.*stage\.get_tasks\(\)", {"workflow_graph_node_title_eq": "Review"}),
         (r"workflow_graph_node_title_like.*stage\.get_tasks\(\)", {"workflow_graph_node_title_like": "Review%"}),
         ("include_children", {"include_children": True}),

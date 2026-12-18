@@ -459,6 +459,17 @@ class AddProjectIssueTagsPayload(BaseDTO):
     issue_tag_names: List[str]
 
 
+class _CreateProjectV3Payload(BaseDTO):
+    title: str
+    description: str
+    dataset_ids: Optional[List[UUID]]
+    ontology_id: Optional[UUID]
+
+
+class _CreateProjectV3Result(BaseDTO):
+    project_id: UUID
+
+
 class ProjectDTO(BaseDTO):
     """Data transfer object representing a project.
 

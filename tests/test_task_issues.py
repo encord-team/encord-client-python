@@ -34,6 +34,7 @@ def test_add_annotation_issue_posts_annotation_anchor() -> None:
     payload = kwargs["payload"]
     assert isinstance(payload, _CreateIssuesPayload)
     assert len(payload.issues) == 1
+    assert "taskUuid" not in payload.to_dict()["issues"][0]
 
     new_issue = payload.issues[0]
     assert new_issue.comment == "fails-occlusion-rule"

@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import ClassVar, Iterator, Literal, Optional, Sequence, Union
 from uuid import UUID
 
+from encord.issues.issue_client import TaskIssues, _WorkflowV3IssueContext
 from encord.orm.tasks_v3 import TargetType, TaskStatus
 from encord.orm.workflow_v3 import StageType
 from encord.workflow_v3._client import WorkflowClient
@@ -112,6 +113,20 @@ class Task:
     assignment: Optional[Assignment]
     raw_stage_type: Optional[str] = None
     label_branch_name: Optional[str] = None
+
+    @property
+    def issues(self) -> TaskIssues:
+        """Issues on this task's whole data unit and label branch."""
+        target = self.target
+        if not isinstance(target, DataUnitTarget):
+            target_type = target.raw_target_type if isinstance(target, UnknownTarget) else target.target_type.value
+            raise ValueError(f"Task issues are unsupported for target type {target_type}.")
+        return TaskIssues(
+            self._client.api_client,
+            self._client.project_id,
+            UUID(target.data_hash),
+            _workflow_v3=_WorkflowV3IssueContext(task_uuid=self.id, label_branch_name=self.label_branch_name),
+        )
 
     def set_priority(self, priority: float) -> None:
         """Set this live task's priority to a value from 0 to 1. Requires project management access.

@@ -461,6 +461,10 @@ class ListProjectLabelRowsParams(BaseDTO):
     label_branch: Optional[str] = None
     include_workflow_graph_node: bool = True
     include_client_metadata: bool = False
+    data_title_eq: Optional[str] = None
+    data_title_like: Optional[str] = None
+    edited_after: Optional[str] = None
+    edited_before: Optional[str] = None
     page_token: Optional[str] = None
 
 
